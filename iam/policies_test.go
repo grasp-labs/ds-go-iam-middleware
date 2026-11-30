@@ -306,7 +306,7 @@ func TestFilterByService(t *testing.T) {
 // statements: a same-service allow decides, a surviving unscoped "*" deny still
 // applies, and another service's policy is gone without disturbing either.
 func TestLoadFiltersByService(t *testing.T) {
-	body := []byte(fmt.Sprintf(`{
+	body := fmt.Appendf(nil, `{
 		"principal_id": "user-1",
 		"policies": [
 			{"id":"p1","version":"1.0.0","statements":[
@@ -317,7 +317,7 @@ func TestLoadFiltersByService(t *testing.T) {
 				{"sid":"state-only","effect":"allow","actions":["state:listJobs"],"resources":["crn:%[1]s:*:state::state:**"]}
 			]}
 		]
-	}`, tenantID))
+	}`, tenantID)
 
 	m, err := New(Config{
 		Fetcher:         StaticFetcher(body),
@@ -348,7 +348,7 @@ func TestLoadFiltersByService(t *testing.T) {
 // compile as a clean default-deny set, not fail — it is a legitimate answer,
 // not an outage.
 func TestLoadFiltersToEmptySet(t *testing.T) {
-	body := []byte(fmt.Sprintf(`{"principal_id":"user-1","policies":[{"id":"p1","version":"1.0.0","statements":[{"sid":"state","effect":"allow","actions":["state:getJobs"],"resources":["crn:%s:*:state::state:**"]}]}]}`, tenantID))
+	body := fmt.Appendf(nil, `{"principal_id":"user-1","policies":[{"id":"p1","version":"1.0.0","statements":[{"sid":"state","effect":"allow","actions":["state:getJobs"],"resources":["crn:%s:*:state::state:**"]}]}]}`, tenantID)
 	m, err := New(Config{
 		Fetcher:         StaticFetcher(body),
 		Cache:           NewMapCache(),
