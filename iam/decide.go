@@ -38,7 +38,8 @@ type Decision struct {
 
 	// Err is set when no decision could be reached: no principal, the token
 	// refused by IAM, IAM unreachable, policies that will not compile. Allowed
-	// is then false.
+	// is then false. A principal IAM refuses is a decision, not an error: it
+	// is denied, with Err nil.
 	//
 	// An unreachable policy source is an outage rather than a denial, so it
 	// must not reach the caller as 403. The three buckets:
@@ -69,9 +70,8 @@ type holder struct {
 	principal Principal
 	err       error
 
-	// authorization is the caller's Authorization header, forwarded verbatim
-	// when their policies are fetched. The IAM API applies its own tenant
-	// scoping to it, so this middleware needs no credentials of its own.
+	// authorization is the caller's Authorization header, which the fetcher
+	// exchanges for a token of its own when their policies are fetched.
 	authorization string
 
 	mu          sync.Mutex
@@ -108,26 +108,41 @@ func (h *holder) load(ctx context.Context) (set, accountable *engine.Compiled, e
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	p := h.principal
+	agent := p.Kind == KindAgent
 	if h.set == nil {
-		version := 0
-		if h.principal.Kind == KindAgent {
-			version = h.principal.Version
+		own := subject{tenantID: p.TenantID, principalID: p.ID}
+		if agent {
+			own.version = p.Version
 		}
-		set, err := h.mw.load(ctx, h.principal.TenantID, h.principal.ID, version, h.authorization)
+		set, err := h.mw.load(ctx, own, h.authorization)
 		if err != nil {
-			return nil, nil, errors.Join(ErrPolicyResolution, err)
+			return nil, nil, unresolved(err)
 		}
 		h.set = set
 	}
-	if h.principal.Kind == KindAgent && h.accountable == nil {
-		accountable, err := h.mw.load(ctx, h.principal.TenantID, h.principal.Accountable, 0, h.authorization)
+	if agent && h.accountable == nil {
+		held := subject{tenantID: p.TenantID, principalID: p.Accountable, agentID: p.ID}
+		accountable, err := h.mw.load(ctx, held, h.authorization)
 		if err != nil {
-			return nil, nil, errors.Join(ErrPolicyResolution, err)
+			return nil, nil, unresolved(err)
 		}
 		h.accountable = accountable
 	}
 	return h.set, h.accountable, nil
 }
+
+// unresolved marks a failure to load policies. The source refusing the
+// principal is not one: it is a denial.
+func unresolved(err error) error {
+	if errors.Is(err, ErrAccessDenied) {
+		return err
+	}
+	return errors.Join(ErrPolicyResolution, err)
+}
+
+// reasonRefused is the reason of a denial that no statement decided.
+const reasonRefused = "principal refused"
 
 // Decide answers one authorization question for the principal on ctx.
 //
@@ -140,6 +155,11 @@ func Decide(ctx context.Context, req Request) Decision {
 	}
 
 	set, accountable, err := h.load(ctx)
+	if errors.Is(err, ErrAccessDenied) {
+		h.mw.cfg.Logger.InfoContext(ctx, "iam: denied",
+			"principal_id", h.principal.ID, "action", req.Action, "reason", reasonRefused, "error", err)
+		return Decision{Reason: reasonRefused}
+	}
 	if err != nil {
 		h.mw.cfg.Logger.ErrorContext(ctx, "iam: cannot authorize",
 			"principal_id", h.principal.ID, "action", req.Action, "error", err)
@@ -188,7 +208,8 @@ func Decide(ctx context.Context, req Request) Decision {
 // Unlike Decide this returns an error, because a filter has no fail-closed
 // zero value: empty Constraints means "nothing visible", which is only correct
 // when the policy set actually resolved. On error, map it exactly like a
-// Decide error (401/500/503) and do not run the query.
+// Decide error (401/500/503) and do not run the query. A principal IAM
+// refuses is ErrAccessDenied (403).
 func Constrain(ctx context.Context, action string, attrs map[string]string) (engine.Constraints, error) {
 	h, ok := ctx.Value(ctxKey{}).(*holder)
 	if !ok {
@@ -196,6 +217,11 @@ func Constrain(ctx context.Context, action string, attrs map[string]string) (eng
 	}
 
 	set, accountable, err := h.load(ctx)
+	if errors.Is(err, ErrAccessDenied) {
+		h.mw.cfg.Logger.InfoContext(ctx, "iam: denied",
+			"principal_id", h.principal.ID, "action", action, "reason", reasonRefused, "error", err)
+		return engine.Constraints{}, err
+	}
 	if err != nil {
 		h.mw.cfg.Logger.ErrorContext(ctx, "iam: cannot constrain",
 			"principal_id", h.principal.ID, "action", action, "error", err)

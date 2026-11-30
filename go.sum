@@ -1,10 +1,14 @@
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
-github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
+github.com/golang-jwt/jwt/v5 v5.4.0 h1:jJN4zDEjOuLrf58D7fEGYMrWDiGczMt+IavHmCc8lvM=
+github.com/golang-jwt/jwt/v5 v5.4.0/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+github.com/grasp-labs/ds-event-stream-go-sdk v1.1.0 h1:+6GM9q3iIwyrMIg/wIKpbg+22mEX7bdshHfGmiLHv4g=
+github.com/grasp-labs/ds-event-stream-go-sdk v1.1.0/go.mod h1:AIOwCEy5LWCLAhlQ8SlcLphFtwPBiZsxf4o2YpJMS8I=
 github.com/grasp-labs/ds-go-echo-middleware/v3 v3.4.0 h1:9UoLJY5lVBc4rW+MOEhzNu2xNJMo5YzLdAUlx7xddWY=
 github.com/grasp-labs/ds-go-echo-middleware/v3 v3.4.0/go.mod h1:AeEzbElCq3q2+zvyzi3AVv8hCDHrOwXK5cMOdehs7Jk=
+github.com/grasp-labs/ds-go-echo-middleware/v4 v4.0.0 h1:n9Ulwh0mHQus4qE9TS0VhtNiGmkEmuQ0UrI3jVPtLLk=
+github.com/grasp-labs/ds-go-echo-middleware/v4 v4.0.0/go.mod h1:3S+lWUbKT/n6XDD7TMNaRyCie2wKZXPhgYFJe/BTB/w=
 github.com/grasp-labs/ds-go-policy v1.9.0 h1:Phpj4yDPhjZUDkyTbsMNAYbb7JSa9lM0Wk8yceyfes4=
 github.com/grasp-labs/ds-go-policy v1.9.0/go.mod h1:SFMBkemkPryuScWaDQtRX+EACGXp8F8JecLsdj6xNX8=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=

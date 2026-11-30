@@ -38,6 +38,11 @@ func (f *flakyFetcher) count() int {
 	return f.calls
 }
 
+// own is a principal's own policy set in the test tenant.
+func own(principalID string) subject {
+	return subject{tenantID: tenantID, principalID: principalID}
+}
+
 func newStaleTestMiddleware(t *testing.T, f *flakyFetcher, now *time.Time) *Middleware {
 	t.Helper()
 	m, err := New(Config{
@@ -66,7 +71,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 	m.cfg.Logger = slog.New(logs)
 	ctx := context.WithValue(t.Context(), logContextKey{}, "request-1")
 
-	fresh, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
+	fresh, err := m.load(ctx, own("user-1"), "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +79,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 	// The source goes down; past the TTL the entry is served stale.
 	f.fail = fmt.Errorf("%w: connection refused", ErrPolicySourceUnavailable)
 	now = now.Add(2 * time.Minute)
-	stale, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
+	stale, err := m.load(ctx, own("user-1"), "Bearer t")
 	if err != nil {
 		t.Fatalf("within MaxStale, want stale set, got error: %v", err)
 	}
@@ -87,7 +92,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 	}
 
 	// Within the cooldown no fetch is retried.
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != 2 {
@@ -96,7 +101,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 
 	// Past the cooldown the source is retried, fails again, still serves stale.
 	now = now.Add(revalidateCooldown + time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != 3 {
@@ -105,7 +110,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 
 	// Past MaxStale the outage surfaces instead of the stale set.
 	now = now.Add(10 * time.Minute)
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); !errors.Is(err, ErrPolicySourceUnavailable) {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); !errors.Is(err, ErrPolicySourceUnavailable) {
 		t.Fatalf("past MaxStale, want ErrPolicySourceUnavailable, got %v", err)
 	}
 }
@@ -117,26 +122,26 @@ func TestLoadRecoversAfterOutage(t *testing.T) {
 	m := newStaleTestMiddleware(t, f, &now)
 	ctx := context.Background()
 
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	f.fail = fmt.Errorf("%w: connection refused", ErrPolicySourceUnavailable)
 	now = now.Add(2 * time.Minute)
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	f.fail = nil
 	now = now.Add(revalidateCooldown + time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Fresh again: within the TTL of the recovery fetch, nothing is fetched.
 	before := f.count()
 	now = now.Add(30 * time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != before {
@@ -151,13 +156,13 @@ func TestLoadDoesNotServeStaleOnRejectedToken(t *testing.T) {
 	m := newStaleTestMiddleware(t, f, &now)
 	ctx := context.Background()
 
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	f.fail = ErrTokenRejected
 	now = now.Add(2 * time.Minute)
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); !errors.Is(err, ErrTokenRejected) {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); !errors.Is(err, ErrTokenRejected) {
 		t.Fatalf("want ErrTokenRejected surfaced, got %v", err)
 	}
 }
@@ -196,13 +201,13 @@ func TestLoadRevalidatesWith304(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	first, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
+	first, err := m.load(ctx, own("user-1"), "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	now = now.Add(2 * time.Minute)
-	revalidated, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
+	revalidated, err := m.load(ctx, own("user-1"), "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +220,7 @@ func TestLoadRevalidatesWith304(t *testing.T) {
 
 	// The 304 reset the clock: within the new TTL nothing is fetched.
 	now = now.Add(30 * time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.calls != 2 {
@@ -237,37 +242,138 @@ func TestLoadRefusesMismatchedPrincipal(t *testing.T) {
 	}
 }
 
-// Evict drops the entry: the next load fetches even though the TTL had not
-// expired, so a synchronous eviction after a write means zero revocation lag.
-func TestEvict(t *testing.T) {
+// A change the process is told of puts the tenant's sets out of date: the next
+// load fetches though the TTL had not expired, and another tenant's does not.
+func TestInvalidate(t *testing.T) {
+	const otherTenant = "7c1f0c52-6f0e-4b0e-9f43-0d8f2f1b6a11"
+	other := subject{tenantID: otherTenant, principalID: "user-1"}
+
+	for name, tc := range map[string]struct {
+		invalidate  func(*Middleware)
+		wantFetches int
+	}{
+		"the tenant":              {func(m *Middleware) { m.Invalidate(tenantID) }, 3},
+		"another tenant":          {func(m *Middleware) { m.Invalidate("33333333-3333-4333-8333-333333333333") }, 2},
+		"every tenant":            {func(m *Middleware) { m.InvalidateAll() }, 4},
+		"deprecated Evict":        {func(m *Middleware) { _ = m.Evict(tenantID, "user-1") }, 3},
+		"deprecated EvictVersion": {func(m *Middleware) { _ = m.EvictVersion(tenantID, "agent-1", 2) }, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &flakyFetcher{raw: fixture(t)}
+			now := time.Now().UTC()
+			m := newStaleTestMiddleware(t, f, &now)
+			ctx := context.Background()
+
+			for range 2 {
+				for _, s := range []subject{own("user-1"), other} {
+					if _, err := m.load(ctx, s, "Bearer t"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if f.count() != 2 {
+				t.Fatalf("fetches before the change = %d, want 2 (one per tenant)", f.count())
+			}
+
+			tc.invalidate(m)
+			for range 2 {
+				for _, s := range []subject{own("user-1"), other} {
+					if _, err := m.load(ctx, s, "Bearer t"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if f.count() != tc.wantFetches {
+				t.Errorf("fetches after the change = %d, want %d", f.count(), tc.wantFetches)
+			}
+		})
+	}
+}
+
+// A set a change put out of date is never served through an outage, though it
+// is younger than MaxStale: the revocation may be the change.
+func TestInvalidatedSetIsNotServedStale(t *testing.T) {
 	f := &flakyFetcher{raw: fixture(t)}
 	now := time.Now().UTC()
 	m := newStaleTestMiddleware(t, f, &now)
 	ctx := context.Background()
 
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
-		t.Fatal(err)
-	}
-	if f.count() != 1 {
-		t.Fatalf("fetches before evict = %d, want 1 (second load is a cache hit)", f.count())
+	m.Invalidate(tenantID)
+	f.fail = fmt.Errorf("%w: connection refused", ErrPolicySourceUnavailable)
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); !errors.Is(err, ErrPolicySourceUnavailable) {
+		t.Fatalf("out of date and unreachable: err = %v, want ErrPolicySourceUnavailable", err)
 	}
 
-	if err := m.Evict(tenantID, "user-1"); err != nil {
+	// The source is back: the set is fetched, and serves through the next outage.
+	f.fail = nil
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
-		t.Fatal(err)
-	}
-	if f.count() != 2 {
-		t.Errorf("fetches after evict = %d, want 2 (entry was dropped)", f.count())
+	f.fail = fmt.Errorf("%w: connection refused", ErrPolicySourceUnavailable)
+	now = now.Add(2 * time.Minute)
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
+		t.Fatalf("fetched after the change: err = %v, want the stale set", err)
 	}
 }
 
-// Each version of an agent has its own set, apart from any principal's, and
-// EvictVersion drops one version alone.
+// A set that is out of date is revalidated, not thrown away: an unchanged one
+// costs a 304 and no recompile.
+func TestInvalidatedSetIsRevalidated(t *testing.T) {
+	f := &etagFetcher{raw: fixture(t)}
+	m, err := New(Config{
+		Fetcher:         f,
+		Cache:           NewMapCache(),
+		CacheLifeWindow: DefaultCacheMaxStale,
+		Principal:       func(context.Context) (Principal, error) { return Principal{ID: "user-1", TenantID: tenantID}, nil },
+		Logger:          slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	first, err := m.load(ctx, own("user-1"), "Bearer t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Invalidate(tenantID)
+	second, err := m.load(ctx, own("user-1"), "Bearer t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.calls != 2 || second != first {
+		t.Errorf("fetches = %d, same compiled set = %t; want 2 and true", f.calls, second == first)
+	}
+}
+
+// The source refusing the principal is an answer, not an outage: what is
+// cached for it goes, so that no later outage brings it back.
+func TestRefusedPrincipalIsDroppedFromTheCache(t *testing.T) {
+	f := &flakyFetcher{raw: fixture(t)}
+	now := time.Now().UTC()
+	m := newStaleTestMiddleware(t, f, &now)
+	ctx := context.Background()
+
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); err != nil {
+		t.Fatal(err)
+	}
+
+	f.fail = fmt.Errorf("%w: suspended", ErrAccessDenied)
+	now = now.Add(2 * time.Minute)
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); !errors.Is(err, ErrAccessDenied) {
+		t.Fatalf("refused: err = %v, want ErrAccessDenied", err)
+	}
+
+	f.fail = fmt.Errorf("%w: connection refused", ErrPolicySourceUnavailable)
+	if _, err := m.load(ctx, own("user-1"), "Bearer t"); !errors.Is(err, ErrPolicySourceUnavailable) {
+		t.Fatalf("refused, then unreachable: err = %v, want ErrPolicySourceUnavailable", err)
+	}
+}
+
+// Each version of an agent has its own set, apart from any principal's.
 func TestLoadKeepsVersionsApart(t *testing.T) {
 	f := &flakyFetcher{raw: fixture(t)}
 	now := time.Now().UTC()
@@ -275,24 +381,50 @@ func TestLoadKeepsVersionsApart(t *testing.T) {
 	ctx := context.Background()
 
 	for _, version := range []int{0, 1, 2, 1, 2, 0} {
-		if _, err := m.load(ctx, tenantID, "user-1", version, "Bearer t"); err != nil {
+		s := own("user-1")
+		s.version = version
+		if _, err := m.load(ctx, s, "Bearer t"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if f.count() != 3 {
 		t.Fatalf("fetches = %d, want 3 (one per version)", f.count())
 	}
+}
 
-	if err := m.EvictVersion(tenantID, "user-1", 2); err != nil {
-		t.Fatal(err)
+// An accountable's set is cached for the agent held to it, apart from the
+// accountable's own and from every other agent's: the source answers each.
+func TestLoadKeepsAnAccountableApartByAgent(t *testing.T) {
+	f := &flakyFetcher{raw: fixture(t)}
+	now := time.Now().UTC()
+	m := newStaleTestMiddleware(t, f, &now)
+	ctx := context.Background()
+
+	held := func(agentID string) subject {
+		s := own("user-1")
+		s.agentID = agentID
+		return s
 	}
-	for _, version := range []int{0, 1, 2} {
-		if _, err := m.load(ctx, tenantID, "user-1", version, "Bearer t"); err != nil {
+	for _, s := range []subject{own("user-1"), held("agent-1"), held("agent-2"), held("agent-1"), own("user-1")} {
+		if _, err := m.load(ctx, s, "Bearer t"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if f.count() != 4 {
-		t.Errorf("fetches after evicting version 2 = %d, want 4", f.count())
+	if f.count() != 3 {
+		t.Fatalf("fetches = %d, want 3 (its own, and one per agent)", f.count())
+	}
+
+	keys := map[string]subject{}
+	for _, s := range []subject{
+		{tenantID: tenantID, principalID: "c", agentID: "a:b"},
+		{tenantID: tenantID, principalID: "b:c", agentID: "a"},
+		{tenantID: tenantID, principalID: "1:a:b:c"},
+		{tenantID: tenantID, principalID: "a", version: 1},
+	} {
+		if prior, taken := keys[s.key()]; taken {
+			t.Errorf("%+v and %+v share the key %q", prior, s, s.key())
+		}
+		keys[s.key()] = s
 	}
 }
 
@@ -361,7 +493,7 @@ func TestLoadFiltersByService(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	set, err := m.load(context.Background(), tenantID, "user-1", 0, "")
+	set, err := m.load(context.Background(), own("user-1"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +523,7 @@ func TestLoadFiltersToEmptySet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	set, err := m.load(context.Background(), tenantID, "user-1", 0, "")
+	set, err := m.load(context.Background(), own("user-1"), "")
 	if err != nil {
 		t.Fatalf("empty filtered set must compile, got error: %v", err)
 	}

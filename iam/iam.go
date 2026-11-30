@@ -5,17 +5,17 @@
 // resolves the principal, fetches and caches their policies, and exposes the
 // decision to handlers through context.Context.
 //
+//	fetcher, err := iam.NewHTTPFetcher(cfg.IAMURL, credential, nil)
 //	authz, err := iam.New(iam.Config{
-//	    Fetcher:         &iam.HTTPFetcher{BaseURL: cfg.IAMURL},
+//	    Fetcher:         fetcher,
 //	    Cache:           app.Cache,
 //	    CacheLifeWindow: cacheLifeWindow, // what app.Cache was built with
-//	    Principal:       auth.IAMPrincipal,
+//	    Principal:       principal.ResolvePrincipal,
 //	})
 //	e.Use(authz.Handler())
 //
-// The caller's Authorization header is forwarded verbatim when their policies
-// are fetched, so the IAM API's own access control applies and this package
-// holds no credentials.
+// The caller's token is not passed on: the fetcher's credential exchanges it
+// for one addressed to the IAM API, whose own access control then applies.
 package iam
 
 import (
@@ -53,7 +53,9 @@ type Principal struct {
 }
 
 const (
-	// KindApp marks a machine app's token, which the IdP does not exchange.
+	// KindApp marks a machine app's token.
+	//
+	// Deprecated: only HTTPFetcher tells an app apart.
 	KindApp = "app"
 	// KindAgent marks an agent run's token.
 	KindAgent = "agent"
@@ -88,14 +90,16 @@ type Config struct {
 	ServiceID string
 
 	// TTL is how long policies are served from Cache before revalidation, and
-	// therefore the revocation lag. Default 60s.
+	// therefore the revocation lag of a change Invalidate is not called for.
+	// Default 60s.
 	TTL time.Duration
 
 	// MaxStale is the hard bound for serving a cached set while the policy
 	// source is unreachable: a failed revalidation serves the cached set until
 	// it is MaxStale old, and past that the middleware answers unavailable
 	// rather than stale. It trades revocation lag for availability during an
-	// outage, and only for principals who already held a set. Default 30m.
+	// outage, and only for principals who already held a set that no known
+	// change has put out of date. Default 30m.
 	MaxStale time.Duration
 
 	// Timeout bounds one call to the IAM service. Default 3s.
@@ -114,6 +118,7 @@ type Config struct {
 type Middleware struct {
 	cfg      Config
 	compiled *compiledCache
+	changes  changes
 
 	// group collapses concurrent cold lookups for the same principal into one
 	// IAM request.

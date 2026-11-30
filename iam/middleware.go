@@ -9,8 +9,8 @@ import "github.com/labstack/echo/v4"
 //	e.Use(authz.Handler())
 //
 // It does no I/O and makes no decision: it resolves the principal, captures
-// the caller's Authorization header for forwarding to the policy source, and
-// attaches per-request state to the context. See Middleware.newContext for
+// the caller's Authorization header for the fetcher to exchange, and attaches
+// per-request state to the context. See Middleware.newContext for
 // what that state is and why a missing principal is recorded rather than
 // rejected.
 func (m *Middleware) Handler() echo.MiddlewareFunc {

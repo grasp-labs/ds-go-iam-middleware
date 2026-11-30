@@ -473,6 +473,78 @@ func TestAgentBoundByAccountable(t *testing.T) {
 	}
 }
 
+// refusingFetcher answers as principalFetcher does, but refuses one principal.
+type refusingFetcher struct {
+	sets    principalFetcher
+	refused string
+}
+
+func (f refusingFetcher) FetchPolicies(ctx context.Context, tenantID, principalID, authorization, etag string) (FetchResult, error) {
+	if principalID == f.refused {
+		return FetchResult{}, fmt.Errorf("%w: not held", ErrAccessDenied)
+	}
+	return f.sets.FetchPolicies(ctx, tenantID, principalID, authorization, etag)
+}
+
+// An agent the source refuses, for its own set or its accountable's, is
+// denied: a 403, never an outage and never an error.
+func TestRefusedAgentIsDenied(t *testing.T) {
+	everything := func(principal string) string {
+		return fmt.Sprintf(`{"principal_id":%q,"policies":[{"id":"p","version":"1.0.0","statements":[
+			{"sid":"s","effect":"allow","actions":["file:*"],"resources":["crn:%s:*:file::file:**"]}]}]}`, principal, tenantID)
+	}
+	sets := principalFetcher{"agent-1": everything("agent-1"), "alice": everything("alice")}
+
+	for _, refused := range []string{"agent-1", "alice"} {
+		t.Run(refused, func(t *testing.T) {
+			m, err := New(Config{
+				Fetcher:         refusingFetcher{sets: sets, refused: refused},
+				Cache:           NewMapCache(),
+				CacheLifeWindow: DefaultCacheMaxStale,
+				Principal: func(context.Context) (Principal, error) {
+					return Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "alice", Version: 1}, nil
+				},
+				Logger: slog.New(slog.DiscardHandler),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := m.newContext(t.Context(), "Bearer t")
+			req := Request{Resource: resource(t, "projectx/app.json")}
+
+			req.Action = "file:getFile"
+			if d := Decide(ctx, req); d.Allowed || d.Err != nil || d.Reason != reasonRefused {
+				t.Errorf("Decide = %+v, want a denial without an error", d)
+			}
+			if err := (Guard[struct{}]{Action: "file:getFile"}).Require(ctx, req); !errors.Is(err, ErrAccessDenied) {
+				t.Errorf("Require: err = %v, want ErrAccessDenied", err)
+			}
+			if _, err := Constrain(ctx, "file:listFiles", nil); !errors.Is(err, ErrAccessDenied) || errors.Is(err, ErrPolicyResolution) {
+				t.Errorf("Constrain: err = %v, want ErrAccessDenied alone", err)
+			}
+		})
+	}
+}
+
+// What the accountable was given for itself says nothing of an agent: the
+// source is asked again for the agent, and may refuse it.
+func TestAccountableSetIsNotSharedWithAnAgent(t *testing.T) {
+	everything := fmt.Sprintf(`{"principal_id":"alice","policies":[{"id":"p","version":"1.0.0","statements":[
+		{"sid":"s","effect":"allow","actions":["file:*"],"resources":["crn:%s:*:file::file:**"]}]}]}`, tenantID)
+	f := &flakyFetcher{raw: []byte(everything)}
+	now := time.Now().UTC()
+	m := newStaleTestMiddleware(t, f, &now)
+
+	if _, err := m.load(t.Context(), own("alice"), "Bearer alice"); err != nil {
+		t.Fatal(err)
+	}
+	f.fail = fmt.Errorf("%w: not held", ErrAccessDenied)
+	held := subject{tenantID: tenantID, principalID: "alice", agentID: "agent-1"}
+	if _, err := m.load(t.Context(), held, "Bearer agent"); !errors.Is(err, ErrAccessDenied) {
+		t.Fatalf("agent reading its accountable's set: err = %v, want ErrAccessDenied", err)
+	}
+}
+
 type countingFetcher struct {
 	raw   []byte
 	calls int
@@ -502,11 +574,11 @@ func TestLoadCaches(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := m.load(context.Background(), tenantID, "user-1", 0, "Bearer t")
+	first, err := m.load(context.Background(), own("user-1"), "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := m.load(context.Background(), tenantID, "user-1", 0, "Bearer t")
+	second, err := m.load(context.Background(), own("user-1"), "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +591,7 @@ func TestLoadCaches(t *testing.T) {
 	}
 
 	now = now.Add(2 * time.Minute)
-	if _, err := m.load(context.Background(), tenantID, "user-1", 0, "Bearer t"); err != nil {
+	if _, err := m.load(context.Background(), own("user-1"), "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.calls != 2 {

@@ -24,7 +24,7 @@ policy. One library, one behavior, in every service.
 
 **The resolver middleware** runs on every protected route. It resolves the
 principal and captures the caller's `Authorization` header in the request
-context. It does no I/O and makes no decision.
+context, for the fetcher to exchange. It does no I/O and makes no decision.
 
 **`Decide`** is the point check, called in the handler at the moment the
 resource CRN is known:
@@ -49,6 +49,11 @@ The first `Decide` or `Constrain` call loads the compiled policy set for
 `(tenant, sub)` from cache or the policy source. Later checks in the same
 request reuse that set. Routes that make no authorization checks do not load
 policies.
+
+An agent is held to two sets: the policy bound to its run's version, and its
+run's accountable's. `Decide` allows what both allow and `Constrain` returns
+their intersection. The accountable's set is resolved and cached for that
+agent alone, so the policy source answers for each agent and may refuse one.
 
 **`Guard[Result]`** binds an `Action` to point checks and constraint conversion.
 Its `Require(ctx, req)` method calls `Decide` with the guard's action, replacing
@@ -113,10 +118,16 @@ The response carries a strong `ETag` over the set's policy ids and
 modification times; revalidation is `If-None-Match`, and a `304` costs no body
 and no recompile. An empty set is a valid answer (`200`, `policies: []`) and
 is cached like any other — absence of grants is default-deny, not an error.
-The call forwards `authorization` — the caller's own bearer, captured verbatim
-from the request — so the IAM API's tenant scoping applies unchanged and the
-middleware needs no credentials of its own; the `tenantID` argument is unused,
-because the bearer already scopes the tenant.
+The caller's own token names the service and is not passed on. The fetcher's
+credential, which is required, exchanges it for a token addressed to the IAM
+API (RFC 8693): the same subject, with the service in `act`. The IAM API's
+tenant scoping then applies unchanged; the `tenantID` argument is unused,
+because the token already scopes the tenant. This is the same for a user, an
+app and an agent.
+
+A service that has not moved to this wiring passes the caller's own token on
+instead, which the IAM API accepts from a user or an app while it is served on
+the old domain. That fetcher is deprecated.
 
 **The in-process fetcher** exists because ds-iam enforces access with the same
 middleware, and the service calling itself over HTTPS would be a needless hop
@@ -151,6 +162,17 @@ Within the TTL every request is a pure cache hit, so the correctness property
 — **revocation lag** — is bounded by the TTL. A grant that appears late is
 harmless; a revoked grant that survives is not, which is why the TTL is short.
 
+**Change events** shorten the lag to the time an event takes to arrive. ds-iam
+publishes every change to a member, group, binding, agent or policy, and
+`adapter/events.Apply` turns one into `Invalidate(tenant)`, or
+`InvalidateAll()` for a policy, which the platform may have published to every
+tenant. Invalidation is by tenant and never narrower: which principals a
+change reaches is ds-iam's to know. A set put out of date is kept only to be
+revalidated — an unchanged one costs a `304` — and answers nothing until the
+source has confirmed it, an outage included. Replicas cache independently, so
+each reads the topic with a consumer group of its own. Events are published
+best effort, which is why the TTL stays: it bounds what a lost event costs.
+
 Compilation takes an optional `ServiceID`. When set, the set is narrowed at
 compile — after the fetch, above the fetcher seam, so it applies to either
 source — to the statements this service can act on: each statement keeps only
@@ -172,8 +194,11 @@ Decisions fail closed; availability degrades before correctness does.
 |---|---|
 | Set resolved, statement denies or nothing matches | `403`, reason logged (`sid` or implicit deny) |
 | Set resolved, a conditional or row-specific deny cannot be evaluated for a create | Service returns `ErrPolicyNotEnforceable`; refusal details stay in logs |
-| Policy source unreachable, cached entry within max-stale | Serve from stale cache; revalidation retries on a short cooldown |
-| Policy source unreachable, no entry or past max-stale | `503` — an outage, not a denial, and callers must be able to tell them apart |
+| Policy source refuses the principal (`403` with `code: principal_refused`): an agent suspended, or not held to its run's accountable | `403`, and the cached set is dropped so no later outage serves it |
+| Any other `403` on the way to the policy source: a firewall, or a set the caller may not read | An outage, as below: it is not the source's answer about the principal |
+| The caller's token cannot be exchanged, or the policy source refuses the exchanged one (`401`) | `401` |
+| Policy source unreachable, cached entry within max-stale and not put out of date by a change | Serve from stale cache; revalidation retries on a short cooldown |
+| Policy source unreachable, no entry, past max-stale, or out of date | `503` — an outage, not a denial, and callers must be able to tell them apart |
 | Policy set fails to compile | The whole set is refused (`503`) and logged loudly — excluding only the bad document could drop a `deny` and silently widen access. The IAM API's 422 validation makes this a should-never invariant, not a live path |
 
 The middleware never fails open: there is no configuration that turns an
@@ -188,6 +213,7 @@ before it guards production traffic.
 | Key | Meaning | Default |
 |---|---|---|
 | `iam_base_url` | IAM API prefix, e.g. `https://…/api/iam/v1` (HTTP fetcher only) | — (required) |
+| `credential` | Exchanges the caller's token for one addressed to the IAM API (HTTP fetcher only) | — (required) |
 | `cache_life_window` | How long the service-owned cache retains entries (for bigcache, its `LifeWindow`); must be at least `cache_max_stale`, refused at startup otherwise | — (required) |
 | `cache_ttl` | Revalidation age of a cached set | `60s` |
 | `cache_max_stale` | Hard bound for serving when the policy source is unreachable | `30m` |
@@ -195,18 +221,9 @@ before it guards production traffic.
 
 ## Deviations from the governance draft
 
-Three places where this contract deliberately departs from the governance
+Two places where this contract deliberately departs from the governance
 draft, with the reasoning on record:
 
-- **No event-driven invalidation (yet).** The draft's Kafka eviction bounds
-  revocation lag by event latency; this implementation bounds it by a
-  deliberately short TTL (60s) instead — simpler, no consumer to operate, and
-  the lag is already tighter than the draft's 5m TTL backstop. The seam for
-  events exists: `Evict(tenant, principal)` drops one cached set, which is
-  what ds-iam calls synchronously on its own writes (zero revocation lag for
-  the writes it observes) and what a future consumer would call per `member`
-  event. Tenant-wide eviction for `group`/`policy` events is the one piece
-  that remains future work.
 - **No shadow mode.** Rollout risk is managed by environment: each service is
   deployed against dev before prod, so enforcement is exercised end to end
   before it guards production traffic. Denials are logged at `Info` with

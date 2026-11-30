@@ -14,12 +14,24 @@ Policy semantics live in [ds-go-policy](https://github.com/grasp-labs/ds-go-poli
 
 ```go
 import (
+    "github.com/grasp-labs/ds-go-echo-middleware/v4/middleware/exchange"
+    "github.com/grasp-labs/ds-go-echo-middleware/v4/middleware/exchange/awsidentity"
     "github.com/grasp-labs/ds-go-iam-middleware/adapter/principal"
     "github.com/grasp-labs/ds-go-iam-middleware/iam"
 )
 
+idp, err := exchange.New(cfg.Issuer(), cfg.ClientID(), awsidentity.Assertion(awsCfg), nil)
+if err != nil {
+    return err
+}
+fetcher, err := iam.NewHTTPFetcher(cfg.IAMURL(), func(ctx context.Context, auth string) (string, error) {
+    return idp.Authorization(ctx, auth, cfg.IAMResourceID())
+}, nil)
+if err != nil {
+    return err // no IAM URL, or no credential: the service does not start
+}
 authz, err := iam.New(iam.Config{
-    Fetcher:         &iam.HTTPFetcher{BaseURL: cfg.IAMURL},
+    Fetcher:         fetcher,
     Cache:           app.Cache,       // your *bigcache.BigCache
     CacheLifeWindow: cacheLifeWindow, // the LifeWindow app.Cache was built with
     Principal:       principal.ResolvePrincipal,
@@ -30,29 +42,29 @@ if err != nil {
 e.Use(authz.Handler())
 ```
 
+### Deprecated
+
+A service wired before v1.9 builds and behaves as it did. What it uses is deprecated, and goes when the last service has moved:
+
+| Deprecated | Use |
+| -- | -- |
+| `&iam.HTTPFetcher{BaseURL: …}`, which passes the caller's own token on to IAM when it has no `Credential`, and for an app | `iam.NewHTTPFetcher(url, credential, client)`, which fails without a credential and exchanges every caller's token |
+| `Evict`, `EvictVersion` (now `Invalidate` for the whole tenant) | `Invalidate(tenantID)`, `InvalidateAll()`, and `adapter/events` |
+| `iam.KindApp` | nothing: an app is no exception |
+
+Two things changed for every service. A `403` by which IAM refuses the principal (`code: principal_refused`) was an outage, served from cache; it is a denial, `ErrAccessDenied`. An agent's accountable was cached under the accountable's own key; it is cached for that agent alone.
+
 `Principal` is `func(context.Context) (iam.Principal, error)` — read the ID and tenant from whatever your auth middleware already put in the context. This package never validates credentials.
 
-An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal and `Version`, or it is refused as `ErrNoPrincipal`. Its own set is bound to that version and cached apart from every other version's. It is held to both policy sets: `Decide` allows only what both allow, and `Constrain` returns their intersection (`engine.Intersect`). An intersection the engine cannot express exactly fails with `ErrPolicyNotEnforceable` instead of widening.
+An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal and `Version`, or it is refused as `ErrNoPrincipal`. Its own set is bound to that version and cached apart from every other version's. Its accountable's set is cached for that agent alone: IAM answers for each agent, and may refuse one. It is held to both policy sets: `Decide` allows only what both allow, and `Constrain` returns their intersection (`engine.Intersect`). An intersection the engine cannot express exactly fails with `ErrPolicyNotEnforceable` instead of widening.
 
 `ServiceID` is an optional opt-in: set it in `Config` (e.g. `ServiceID: "file"`) and compilation keeps actions for this service or `*`, while `Constrain` keeps allow and deny resource patterns for this service or `*`. The file service compiles `file:getFile` but drops `state:getJobs`. It sits above the fetcher seam, so it works for either policy source; left unset, the whole set is unchanged.
 
 `CacheLifeWindow` is required and must be at least `MaxStale` (default 30m). Serving through an IAM outage reads cache entries up to `MaxStale` old, and a cache that evicts sooner would silently shorten that tolerance to its own window — so `New` refuses the mismatch at startup instead. Pass the same constant your cache was built from; if your API's cache keeps the common 10-minute window, either raise it to 30m or set `MaxStale` to 10m deliberately.
 
-`Handler` captures the request's `Authorization` header and forwards it when the principal's policies are fetched, so the IAM API's own tenant scoping applies. A token exchanged for this service is addressed to it alone, and the IAM API refuses it. Set `HTTPFetcher.Credential` to exchange the caller's token for one addressed to the IAM API (RFC 8693), with the service's `act` grant:
+`Handler` captures the request's `Authorization` header. The token in it names this service, and `NewHTTPFetcher` does not pass it on: when the principal's policies are fetched, the fetcher's credential exchanges it for one addressed to the IAM API (RFC 8693), with the service's `act` grant, so the IAM API's own tenant scoping applies. This holds for a user, an app and an agent alike. A credential error whose `TokenRejected()` returns true is `ErrTokenRejected`; any other is an outage, served from cache within `MaxStale`.
 
-```go
-idp := exchange.New(cfg.Issuer(), cfg.ClientID(), cfg.ClientSecret(), nil) // ds-go-echo-middleware/v3/middleware/exchange
-fetcher := &iam.HTTPFetcher{
-    BaseURL: cfg.IAMURL,
-    Credential: func(ctx context.Context, auth string) (string, error) {
-        return idp.Authorization(ctx, auth, cfg.IAMResourceID())
-    },
-}
-```
-
-App callers (`Principal.Kind == iam.KindApp`) skip `Credential` and are forwarded unchanged: the IdP exchanges only user and agent tokens. A credential error whose `TokenRejected()` returns true is `ErrTokenRejected`; any other is an outage, served from cache within `MaxStale`.
-
-With [ds-go-echo-middleware v3](https://github.com/grasp-labs/ds-go-echo-middleware), use `principal.ResolvePrincipal` as shown above. It reads the normalized identity from standard `context.Context` through `requestctx.GetPrincipal`, preserves the subject verbatim, and converts the tenant UUID to a string. A missing identity, empty subject, or zero tenant returns `iam.ErrNoPrincipal`. It reads only the normalized principal; legacy claims alone do not satisfy it.
+With [ds-go-echo-middleware](https://github.com/grasp-labs/ds-go-echo-middleware) v4, or v3 until the service has moved, use `principal.ResolvePrincipal` as shown above. It reads the normalized identity from standard `context.Context` through `requestctx.GetPrincipal`, preserves the subject verbatim, and converts the tenant UUID to a string. A missing identity, empty subject, or zero tenant returns `iam.ErrNoPrincipal`. It reads only the normalized principal; legacy claims alone do not satisfy it.
 
 The adapter does not authenticate requests or fetch policies. Order the stack accordingly: request id, authentication, then `authz.Handler()`. Services using another authentication implementation can continue supplying their own `Config.Principal` callback.
 
@@ -115,10 +127,10 @@ The buckets matter more than the sentinels. A request that could not be decided 
 
 | Error | Status | Meaning |
 |---|---|---|
-| `ErrAccessDenied` | 403 | The guard or converter refused access. |
+| `ErrAccessDenied` | 403 | The guard or converter refused access, or IAM refuses the principal (`Constrain`; `Decide` reports it as a denial). |
 | `ErrPolicyNotEnforceable` | — | A resolved policy has constraints the service cannot safely enforce. Independent of `ErrAccessDenied`. |
 | `ErrNoPrincipal` | 401 | The request was never identified. |
-| `ErrTokenRejected` | 401 | IAM refused the forwarded token — usually expired since our own auth check. |
+| `ErrTokenRejected` | 401 | The IdP would not exchange the caller's token, or IAM refused the exchanged one — usually expired since our own auth check. |
 | `ErrNoMiddleware` | 500 | `Decide` ran on a route that skipped `Handler`. A wiring bug. |
 | `ErrPrincipalRejected` | 500 | IAM will not accept the principal id. Permanent; retrying cannot fix it. |
 | `ErrPolicySourceUnavailable` | 503 | Transport failure, `429`, or `5xx` — and no cached set young enough to serve stale. |
@@ -207,13 +219,21 @@ Deduplicated. Cold lookups for the same principal collapse via `singleflight`, d
 
 Fail closed. No principal, a token IAM refuses, IAM unreachable, policies that will not compile — all give `Allowed: false` with `Err` set. There is no configuration that turns an unresolved policy set into an allow.
 
-Fail static. When the IAM service is unreachable, a set fetched less than `MaxStale` ago (default 30m) keeps answering: availability degrades before correctness does, and only for principals who already held a set. A failed revalidation starts a short cooldown so an outage costs one fetch round trip per principal per cooldown, not one per request. Past `MaxStale` the outage surfaces as `ErrPolicySourceUnavailable` — a `503`, not a `403`. A `401` or `422` from IAM is an answer about the caller, never papered over with a stale set.
+Fail static. When the IAM service is unreachable, a set fetched less than `MaxStale` ago (default 30m) keeps answering: availability degrades before correctness does, and only for principals who already held a set. A failed revalidation starts a short cooldown so an outage costs one fetch round trip per principal per cooldown, not one per request. Past `MaxStale` the outage surfaces as `ErrPolicySourceUnavailable` — a `503`, not a `403`. A `401` or `422` from IAM, or its refusal of the principal, is an answer about the caller, never papered over with a stale set.
+
+Refused. IAM refuses a principal with a `403` whose `code` is `principal_refused` (`iam.CodePrincipalRefused`): an agent that is suspended, or not held to the accountable its run names. That is a denial, and what was cached for the principal is dropped, so no later outage brings it back. Any other `403` is not IAM's answer about the principal — a firewall in front of it, a set the caller may not read — and is an outage like a `5xx`.
 
 Checked. The policy set echoes the principal it belongs to, and a set naming anyone else is refused rather than compiled.
 
-Evictable. `Evict(tenantID, principalID)` drops one cached set so the next request resolves it afresh — for a service that observes its own permission-changing writes (ds-iam), calling it synchronously means zero revocation lag for those writes. `EvictVersion(tenantID, agentID, version)` does the same for one version of an agent.
+Told of changes. `Invalidate(tenantID)` puts every set cached for a tenant out of date, and `InvalidateAll()` every tenant's. A set that is out of date is revalidated before it answers again (an unchanged one costs a `304`), and it is never served through an outage. `adapter/events` calls them from ds-iam's change events:
 
-Revocation lag equals `TTL` (default 60s) while IAM is reachable. During an outage it can grow to `MaxStale` for a principal whose set was already cached — the price of staying up.
+```go
+events.Apply(authz, event) // event: a models.EventJson read from ds-iam's resource-changed topic
+```
+
+Each process caches on its own, so each must read every event: give the consumer a group of the process's own. An event that is lost or late costs no more than the `TTL`.
+
+Revocation lag is the time an event takes to arrive, and at most `TTL` (default 60s), while IAM is reachable. During an outage it can grow to `MaxStale` for a principal whose set was already cached and that no event has put out of date — the price of staying up.
 
 ## Testing handlers
 

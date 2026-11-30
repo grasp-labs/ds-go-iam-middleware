@@ -3,8 +3,11 @@ package iam
 import "errors"
 
 var (
-	// ErrAccessDenied means the requested access is not permitted. Map it to 403;
-	// failures to load or evaluate policies must remain separate errors.
+	// ErrAccessDenied means the requested access is not permitted: a guard or
+	// a converter refused it, or the policy source refuses the principal (an
+	// agent that is suspended, or not held to the accountable its run names).
+	// Map it to 403; failures to load or evaluate policies must remain
+	// separate errors.
 	ErrAccessDenied = errors.New("iam: access denied")
 
 	// ErrPolicyNotEnforceable means a resolved policy has constraints the service
@@ -27,10 +30,11 @@ var (
 	// callers can tell the two apart. Wraps transport failures, 429 and 5xx.
 	ErrPolicySourceUnavailable = errors.New("iam: policy source unavailable")
 
-	// ErrTokenRejected means the IAM API refused the caller's forwarded token.
-	// It passed our own auth middleware, so the usual cause is expiry in the
-	// window between the two. Map it to 401 so the client refreshes: retrying
-	// with the same token cannot succeed.
+	// ErrTokenRejected means the IdP would not exchange the caller's token, or
+	// the IAM API refused the exchanged one. The caller's token passed our own
+	// auth middleware, so the usual cause is expiry in the window between the
+	// two. Map it to 401 so the client refreshes: retrying with the same token
+	// cannot succeed.
 	ErrTokenRejected = errors.New("iam: policy source rejected the caller's token")
 
 	// ErrPrincipalRejected means the IAM API will not accept the principal id
