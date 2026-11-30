@@ -2,6 +2,7 @@ package iam
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,10 +38,30 @@ const maxResponseSize = 8 << 20 // 8 MiB
 type HTTPFetcher struct {
 	BaseURL string
 	Client  *http.Client
+
+	// Credential, when set, turns the caller's Authorization header into the
+	// one sent to the policy source: the caller's token exchanged for one
+	// addressed to the policy source (RFC 8693), which a token addressed only
+	// to this service is not. An error whose TokenRejected method returns true
+	// is ErrTokenRejected; any other is an outage. Nil forwards the caller's
+	// header unchanged.
+	Credential func(ctx context.Context, authorization string) (string, error)
 }
 
 func (f *HTTPFetcher) FetchPolicies(ctx context.Context, _, principalID, authorization, etag string) (FetchResult, error) {
 	endpoint := strings.TrimRight(f.BaseURL, "/") + "/principal/" + url.PathEscape(principalID) + "/policies/"
+
+	if f.Credential != nil && authorization != "" {
+		exchanged, err := f.Credential(ctx, authorization)
+		var rejected interface{ TokenRejected() bool }
+		switch {
+		case errors.As(err, &rejected) && rejected.TokenRejected():
+			return FetchResult{}, fmt.Errorf("%w: %w", ErrTokenRejected, err)
+		case err != nil:
+			return FetchResult{}, fmt.Errorf("%w: credential: %w", ErrPolicySourceUnavailable, err)
+		}
+		authorization = exchanged
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

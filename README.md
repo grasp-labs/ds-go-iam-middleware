@@ -36,7 +36,19 @@ e.Use(authz.Handler())
 
 `CacheLifeWindow` is required and must be at least `MaxStale` (default 30m). Serving through an IAM outage reads cache entries up to `MaxStale` old, and a cache that evicts sooner would silently shorten that tolerance to its own window — so `New` refuses the mismatch at startup instead. Pass the same constant your cache was built from; if your API's cache keeps the common 10-minute window, either raise it to 30m or set `MaxStale` to 10m deliberately.
 
-`Handler` captures the request's `Authorization` header and forwards it verbatim when the principal's policies are fetched, so the IAM API's own tenant scoping applies and the service configures no credentials for this middleware.
+`Handler` captures the request's `Authorization` header and forwards it when the principal's policies are fetched, so the IAM API's own tenant scoping applies. A token exchanged for this service is addressed to it alone, and the IAM API refuses it. Set `HTTPFetcher.Credential` to exchange the caller's token for one addressed to the IAM API (RFC 8693), with the service's `act` grant:
+
+```go
+idp := exchange.New(cfg.Issuer(), cfg.ClientID(), cfg.ClientSecret(), nil) // ds-go-echo-middleware/v3/middleware/exchange
+fetcher := &iam.HTTPFetcher{
+    BaseURL: cfg.IAMURL,
+    Credential: func(ctx context.Context, auth string) (string, error) {
+        return idp.Authorization(ctx, auth, cfg.IAMResourceID())
+    },
+}
+```
+
+A credential error whose `TokenRejected()` returns true is `ErrTokenRejected`; any other is an outage, served from cache within `MaxStale`.
 
 With [ds-go-echo-middleware v3](https://github.com/grasp-labs/ds-go-echo-middleware), use `principal.ResolvePrincipal` as shown above. It reads the normalized identity from standard `context.Context` through `requestctx.GetPrincipal`, preserves the subject verbatim, and converts the tenant UUID to a string. A missing identity, empty subject, or zero tenant returns `iam.ErrNoPrincipal`. It reads only the normalized principal; legacy claims alone do not satisfy it.
 

@@ -1,14 +1,14 @@
 module github.com/grasp-labs/ds-go-iam-middleware
 
-go 1.26.2
+go 1.27.3
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/grasp-labs/ds-go-echo-middleware/v3 v3.2.1
-	github.com/grasp-labs/ds-go-policy v1.7.0
-	github.com/labstack/echo/v4 v4.15.4
-	golang.org/x/sync v0.22.0
-	gorm.io/driver/postgres v1.6.2
+	github.com/grasp-labs/ds-go-echo-middleware/v3 v3.3.1
+	github.com/grasp-labs/ds-go-policy v1.8.0
+	github.com/labstack/echo/v4 v4.16.6
+	golang.org/x/sync v0.25.0
+	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )
 
@@ -24,8 +24,8 @@ require (
 	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
-	golang.org/x/crypto v0.53.0 // indirect
-	golang.org/x/net v0.56.0 // indirect
-	golang.org/x/sys v0.46.0 // indirect
-	golang.org/x/text v0.38.0 // indirect
+	golang.org/x/crypto v0.57.0 // indirect
+	golang.org/x/net v0.60.0 // indirect
+	golang.org/x/sys v0.48.0 // indirect
+	golang.org/x/text v0.42.0 // indirect
 )

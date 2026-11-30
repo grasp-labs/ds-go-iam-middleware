@@ -40,6 +40,47 @@ func TestHTTPFetcherRequestShape(t *testing.T) {
 	}
 }
 
+// rejectedErr is how a credential source marks the caller's token as the cause.
+type rejectedErr struct{}
+
+func (rejectedErr) Error() string       { return "refused" }
+func (rejectedErr) TokenRejected() bool { return true }
+
+func TestHTTPFetcherCredential(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"principal_id":"user@example.com","policies":[]}`))
+	}))
+	defer srv.Close()
+
+	exchanged := &HTTPFetcher{BaseURL: srv.URL, Credential: func(_ context.Context, auth string) (string, error) {
+		return auth + "-for-iam", nil
+	}}
+	if _, err := exchanged.FetchPolicies(context.Background(), tenantID, "user@example.com", "Bearer tok", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got != "Bearer tok-for-iam" {
+		t.Errorf("Authorization = %q, want the exchanged credential", got)
+	}
+
+	for _, tc := range []struct {
+		err  error
+		want error
+	}{
+		{rejectedErr{}, ErrTokenRejected},
+		{errors.New("idp down"), ErrPolicySourceUnavailable},
+	} {
+		f := &HTTPFetcher{BaseURL: srv.URL, Credential: func(context.Context, string) (string, error) {
+			return "", tc.err
+		}}
+		_, err := f.FetchPolicies(context.Background(), tenantID, "user@example.com", "Bearer tok", "")
+		if !errors.Is(err, tc.want) {
+			t.Errorf("credential error %v: got %v, want %v", tc.err, err, tc.want)
+		}
+	}
+}
+
 func TestHTTPFetcherStatusMapping(t *testing.T) {
 	tests := []struct {
 		name   string
