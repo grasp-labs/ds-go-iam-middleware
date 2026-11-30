@@ -64,6 +64,17 @@ func TestHTTPFetcherCredential(t *testing.T) {
 		t.Errorf("Authorization = %q, want the exchanged credential", got)
 	}
 
+	appCtx, err := NewTestContext(context.Background(), Principal{ID: "client:etl", TenantID: tenantID, Kind: KindApp}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exchanged.FetchPolicies(appCtx, tenantID, "client:etl", "Bearer app", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got != "Bearer app" {
+		t.Errorf("app Authorization = %q, want the caller's header verbatim", got)
+	}
+
 	for _, tc := range []struct {
 		err  error
 		want error

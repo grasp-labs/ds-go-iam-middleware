@@ -400,6 +400,75 @@ func TestDecideWithoutMiddleware(t *testing.T) {
 	}
 }
 
+// principalFetcher answers each principal with its own policy set.
+type principalFetcher map[string]string
+
+func (f principalFetcher) FetchPolicies(_ context.Context, _, principalID, _, _ string) (FetchResult, error) {
+	return FetchResult{Raw: []byte(f[principalID])}, nil
+}
+
+// An agent never exceeds its run's accountable principal: both sets must allow.
+func TestAgentBoundByAccountable(t *testing.T) {
+	set := func(principal, path, conditions string) string {
+		return fmt.Sprintf(`{"principal_id":%q,"policies":[{"id":"p","version":"1.0.0","statements":[
+			{"sid":"s","effect":"allow","actions":["file:getFile","file:listFiles"],"resources":["crn:%s:*:file::file:%s"],"conditions":{%s}}]}]}`,
+			principal, tenantID, path, conditions)
+	}
+	like := func(v string) string { return fmt.Sprintf(`"StringLike":{"owner":%q}`, v) }
+	fetcher := principalFetcher{
+		"agent-1": set("agent-1", "**", ""),
+		"alice":   set("alice", "projectx/**", ""),
+		"agent-2": set("agent-2", "**", like("a*")),
+		"carol":   set("carol", "**", like("*z")),
+	}
+	agentCtx := func(p Principal) context.Context {
+		m, err := New(Config{
+			Fetcher:         fetcher,
+			Cache:           NewMapCache(),
+			CacheLifeWindow: DefaultCacheMaxStale,
+			Principal:       func(context.Context) (Principal, error) { return p, nil },
+			Logger:          slog.New(slog.DiscardHandler),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.newContext(context.Background(), "")
+	}
+	ctx := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "alice"})
+
+	if d := Decide(ctx, Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); !d.Allowed {
+		t.Errorf("inside both grants = denied (%s), want allowed", d.Reason)
+	}
+	if d := Decide(ctx, Request{Action: "file:getFile", Resource: resource(t, "other/app.json")}); d.Allowed || d.Reason != "accountable: implicit deny" {
+		t.Errorf("outside accountable's grant = %+v, want denied by accountable", d)
+	}
+
+	cons, err := Constrain(ctx, "file:listFiles", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cons.Allow) != 1 || cons.Allow[0].Pattern.Resource() != "projectx/**" {
+		t.Errorf("Allow = %+v, want only projectx/**", cons.Allow)
+	}
+
+	noAccountable := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent})
+	if d := Decide(noAccountable, Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); !errors.Is(d.Err, ErrNoPrincipal) {
+		t.Errorf("agent without accountable: Err = %v, want ErrNoPrincipal", d.Err)
+	}
+
+	// An unresolvable accountable set is an outage, never the agent's own verdict.
+	unresolved := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "bob"})
+	if d := Decide(unresolved, Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); d.Allowed || !errors.Is(d.Err, ErrPolicyResolution) {
+		t.Errorf("accountable set unresolved = %+v, want denied with ErrPolicyResolution", d)
+	}
+
+	// Conditions whose conjunction has no exact form must not reach a query.
+	inexpressible := agentCtx(Principal{ID: "agent-2", TenantID: tenantID, Kind: KindAgent, Accountable: "carol"})
+	if _, err := Constrain(inexpressible, "file:listFiles", nil); !errors.Is(err, ErrPolicyNotEnforceable) {
+		t.Errorf("inexpressible intersection: err = %v, want ErrPolicyNotEnforceable", err)
+	}
+}
+
 type countingFetcher struct {
 	raw   []byte
 	calls int

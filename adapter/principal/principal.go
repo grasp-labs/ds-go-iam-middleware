@@ -19,8 +19,13 @@ func ResolvePrincipal(ctx context.Context) (iam.Principal, error) {
 		return iam.Principal{}, iam.ErrNoPrincipal
 	}
 
-	return iam.Principal{
+	p := iam.Principal{
 		ID:       principal.ID,
 		TenantID: principal.TenantID.String(),
-	}, nil
+		Kind:     principal.Kind,
+	}
+	if principal.Run != nil {
+		p.Accountable = principal.Run.Accountable
+	}
+	return p, nil
 }

@@ -58,7 +58,7 @@ func TestResolvePrincipal(t *testing.T) {
 				ID:       "Alice+Finance@example.com",
 				TenantID: tenantID,
 			}),
-			want: iam.Principal{ID: "Alice+Finance@example.com", TenantID: tenantID.String()},
+			want: iam.Principal{ID: "Alice+Finance@example.com", TenantID: tenantID.String(), Kind: requestctx.KindUser},
 		},
 		{
 			name: "application subject is preserved",
@@ -67,7 +67,17 @@ func TestResolvePrincipal(t *testing.T) {
 				ID:       "client:etl-service",
 				TenantID: tenantID,
 			}),
-			want: iam.Principal{ID: "client:etl-service", TenantID: tenantID.String()},
+			want: iam.Principal{ID: "client:etl-service", TenantID: tenantID.String(), Kind: requestctx.KindApp},
+		},
+		{
+			name: "agent carries the run's accountable principal",
+			ctx: requestctx.SetPrincipal(t.Context(), requestctx.Principal{
+				Kind:     requestctx.KindAgent,
+				ID:       "agent-1",
+				TenantID: tenantID,
+				Run:      &claims.Run{Accountable: "alice@example.com"},
+			}),
+			want: iam.Principal{ID: "agent-1", TenantID: tenantID.String(), Kind: requestctx.KindAgent, Accountable: "alice@example.com"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

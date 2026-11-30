@@ -44,14 +44,16 @@ type HTTPFetcher struct {
 	// addressed to the policy source (RFC 8693), which a token addressed only
 	// to this service is not. An error whose TokenRejected method returns true
 	// is ErrTokenRejected; any other is an outage. Nil forwards the caller's
-	// header unchanged.
+	// header unchanged, as does an app principal: the IdP exchanges only user
+	// and agent tokens.
 	Credential func(ctx context.Context, authorization string) (string, error)
 }
 
 func (f *HTTPFetcher) FetchPolicies(ctx context.Context, _, principalID, authorization, etag string) (FetchResult, error) {
 	endpoint := strings.TrimRight(f.BaseURL, "/") + "/principal/" + url.PathEscape(principalID) + "/policies/"
 
-	if f.Credential != nil && authorization != "" {
+	p, _ := PrincipalFromContext(ctx)
+	if f.Credential != nil && authorization != "" && p.Kind != KindApp {
 		exchanged, err := f.Credential(ctx, authorization)
 		var rejected interface{ TokenRejected() bool }
 		switch {

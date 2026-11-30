@@ -32,6 +32,8 @@ e.Use(authz.Handler())
 
 `Principal` is `func(context.Context) (iam.Principal, error)` — read the ID and tenant from whatever your auth middleware already put in the context. This package never validates credentials.
 
+An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal, or it is refused as `ErrNoPrincipal`. It is held to both policy sets: `Decide` allows only what both allow, and `Constrain` returns their intersection (`engine.Intersect`). An intersection the engine cannot express exactly fails with `ErrPolicyNotEnforceable` instead of widening.
+
 `ServiceID` is an optional opt-in: set it in `Config` (e.g. `ServiceID: "file"`) and compilation keeps actions for this service or `*`, while `Constrain` keeps allow and deny resource patterns for this service or `*`. The file service compiles `file:getFile` but drops `state:getJobs`. It sits above the fetcher seam, so it works for either policy source; left unset, the whole set is unchanged.
 
 `CacheLifeWindow` is required and must be at least `MaxStale` (default 30m). Serving through an IAM outage reads cache entries up to `MaxStale` old, and a cache that evicts sooner would silently shorten that tolerance to its own window — so `New` refuses the mismatch at startup instead. Pass the same constant your cache was built from; if your API's cache keeps the common 10-minute window, either raise it to 30m or set `MaxStale` to 10m deliberately.
@@ -48,7 +50,7 @@ fetcher := &iam.HTTPFetcher{
 }
 ```
 
-A credential error whose `TokenRejected()` returns true is `ErrTokenRejected`; any other is an outage, served from cache within `MaxStale`.
+App callers (`Principal.Kind == iam.KindApp`) skip `Credential` and are forwarded unchanged: the IdP exchanges only user and agent tokens. A credential error whose `TokenRejected()` returns true is `ErrTokenRejected`; any other is an outage, served from cache within `MaxStale`.
 
 With [ds-go-echo-middleware v3](https://github.com/grasp-labs/ds-go-echo-middleware), use `principal.ResolvePrincipal` as shown above. It reads the normalized identity from standard `context.Context` through `requestctx.GetPrincipal`, preserves the subject verbatim, and converts the tenant UUID to a string. A missing identity, empty subject, or zero tenant returns `iam.ErrNoPrincipal`. It reads only the normalized principal; legacy claims alone do not satisfy it.
 

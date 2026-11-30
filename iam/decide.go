@@ -74,8 +74,9 @@ type holder struct {
 	// scoping to it, so this middleware needs no credentials of its own.
 	authorization string
 
-	mu  sync.Mutex
-	set *engine.Compiled
+	mu          sync.Mutex
+	set         *engine.Compiled
+	accountable *engine.Compiled
 }
 
 // newContext resolves the principal and attaches the per-request state.
@@ -87,29 +88,40 @@ type holder struct {
 //
 // A principal without a tenant is refused the same way: the tenant scopes the
 // cache key, so accepting an empty one would let two tenants' entries collide.
+// So is an agent without an accountable principal, whose policies bound it.
 func (m *Middleware) newContext(ctx context.Context, authorization string) context.Context {
 	h := &holder{mw: m, authorization: authorization}
 	h.principal, h.err = m.cfg.Principal(ctx)
-	if h.err == nil && (h.principal.ID == "" || h.principal.TenantID == "") {
+	p := h.principal
+	if h.err == nil && (p.ID == "" || p.TenantID == "" || p.Kind == KindAgent && p.Accountable == "") {
 		h.err = ErrNoPrincipal
 	}
 	return context.WithValue(ctx, ctxKey{}, h)
 }
 
-func (h *holder) load(ctx context.Context) (*engine.Compiled, error) {
+// load returns the principal's policy set and, for an agent, the accountable
+// principal's (nil otherwise).
+func (h *holder) load(ctx context.Context) (set, accountable *engine.Compiled, err error) {
 	if h.err != nil {
-		return nil, h.err
+		return nil, nil, h.err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.set == nil {
 		set, err := h.mw.load(ctx, h.principal.TenantID, h.principal.ID, h.authorization)
 		if err != nil {
-			return nil, errors.Join(ErrPolicyResolution, err)
+			return nil, nil, errors.Join(ErrPolicyResolution, err)
 		}
 		h.set = set
 	}
-	return h.set, nil
+	if h.principal.Kind == KindAgent && h.accountable == nil {
+		accountable, err := h.mw.load(ctx, h.principal.TenantID, h.principal.Accountable, h.authorization)
+		if err != nil {
+			return nil, nil, errors.Join(ErrPolicyResolution, err)
+		}
+		h.accountable = accountable
+	}
+	return h.set, h.accountable, nil
 }
 
 // Decide answers one authorization question for the principal on ctx.
@@ -122,7 +134,7 @@ func Decide(ctx context.Context, req Request) Decision {
 		return Decision{Reason: ErrNoMiddleware.Error(), Err: ErrNoMiddleware}
 	}
 
-	set, err := h.load(ctx)
+	set, accountable, err := h.load(ctx)
 	if err != nil {
 		h.mw.cfg.Logger.ErrorContext(ctx, "iam: cannot authorize",
 			"principal_id", h.principal.ID, "action", req.Action, "error", err)
@@ -132,13 +144,20 @@ func Decide(ctx context.Context, req Request) Decision {
 	// Tenant is required: it resolves the platform ("aic") token and confines every
 	// pattern to the caller's tenant, exactly as it does for Constrain below. Omit
 	// it and no pattern matches, so every decision is an implicit deny.
-	d := set.Decide(engine.Request{
+	r := engine.Request{
 		Action:            req.Action,
 		Resource:          req.Resource,
 		ResourcePublished: req.ResourcePublished,
 		Tenant:            h.principal.TenantID,
 		Context:           req.Context,
-	})
+	}
+	d := set.Decide(r)
+	if d.Allowed && accountable != nil {
+		if a := accountable.Decide(r); !a.Allowed {
+			a.Reason = "accountable: " + a.Reason
+			d = a
+		}
+	}
 	// Info, not Debug: the deny rate is the signal watched during a rollout,
 	// and it must be visible at a production log level. Volume is bounded by
 	// the 403 rate, not the request rate.
@@ -171,7 +190,7 @@ func Constrain(ctx context.Context, action string, attrs map[string]string) (eng
 		return engine.Constraints{}, ErrNoMiddleware
 	}
 
-	set, err := h.load(ctx)
+	set, accountable, err := h.load(ctx)
 	if err != nil {
 		h.mw.cfg.Logger.ErrorContext(ctx, "iam: cannot constrain",
 			"principal_id", h.principal.ID, "action", action, "error", err)
@@ -181,6 +200,12 @@ func Constrain(ctx context.Context, action string, attrs map[string]string) (eng
 	// The principal's tenant resolves any platform ("aic") patterns, so the
 	// adapter only ever sees concrete tenants.
 	constraints := set.Constrain(action, h.principal.TenantID, attrs)
+	if accountable != nil {
+		constraints, err = engine.Intersect(constraints, accountable.Constrain(action, h.principal.TenantID, attrs))
+		if err != nil {
+			return engine.Constraints{}, errors.Join(ErrPolicyNotEnforceable, err)
+		}
+	}
 	if h.mw.cfg.ServiceID != "" {
 		constraints = scopeToService(constraints, h.mw.cfg.ServiceID)
 	}

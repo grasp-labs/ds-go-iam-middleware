@@ -37,7 +37,23 @@ var DefaultFetchTimeout = 3 * time.Second
 type Principal struct {
 	ID       string
 	TenantID string
+
+	// Kind is the token's cls: "user", "app" or "agent". Empty is treated as
+	// user.
+	Kind string
+
+	// Accountable is an agent's run.accountable. The agent is held to its own
+	// policies and to this principal's, so it never exceeds the human it acts
+	// for. Required for an agent.
+	Accountable string
 }
+
+const (
+	// KindApp marks a machine app's token, which the IdP does not exchange.
+	KindApp = "app"
+	// KindAgent marks an agent run's token.
+	KindAgent = "agent"
+)
 
 type Config struct {
 	// Fetcher retrieves policy documents. Required.
