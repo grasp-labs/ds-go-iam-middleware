@@ -46,6 +46,10 @@ type Principal struct {
 	// policies and to this principal's, so it never exceeds the human it acts
 	// for. Required for an agent.
 	Accountable string
+
+	// Version is an agent's run.version: its policy is bound to that version,
+	// and cached apart from every other. Required for an agent.
+	Version int
 }
 
 const (

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,9 +17,15 @@ import (
 )
 
 const cachePrefix = "iam:pol:v1:"
+const versionedCachePrefix = "iam:agt:v1:"
 const compiledCacheMax = 256
 
-func cacheKey(tenantID, principalID string) string {
+// cacheKey keys a versioned set under its own prefix, so no principal id can
+// collide with an agent's version.
+func cacheKey(tenantID, principalID string, version int) string {
+	if version > 0 {
+		return versionedCachePrefix + tenantID + ":" + strconv.Itoa(version) + ":" + principalID
+	}
 	return cachePrefix + tenantID + ":" + principalID
 }
 
@@ -49,8 +56,8 @@ type PolicySet struct {
 	Policies    []policy.Policy `json:"policies"`
 }
 
-func (m *Middleware) load(ctx context.Context, tenantID, principalID, authorization string) (*engine.Compiled, error) {
-	key := cacheKey(tenantID, principalID)
+func (m *Middleware) load(ctx context.Context, tenantID, principalID string, version int, authorization string) (*engine.Compiled, error) {
+	key := cacheKey(tenantID, principalID, version)
 	prev, cached := m.read(key)
 	now := m.cfg.Now()
 	if cached && now.Sub(prev.FetchedAt) < m.cfg.TTL {
@@ -94,7 +101,12 @@ func (m *Middleware) load(ctx context.Context, tenantID, principalID, authorizat
 // compiled memo needs no eviction — it is content-addressed, and a changed
 // set simply hashes anew.
 func (m *Middleware) Evict(tenantID, principalID string) error {
-	return m.cfg.Cache.Delete(cacheKey(tenantID, principalID))
+	return m.cfg.Cache.Delete(cacheKey(tenantID, principalID, 0))
+}
+
+// EvictVersion drops the cached policy set for one version of an agent.
+func (m *Middleware) EvictVersion(tenantID, agentID string, version int) error {
+	return m.cfg.Cache.Delete(cacheKey(tenantID, agentID, version))
 }
 
 func (m *Middleware) fetch(ctx context.Context, key, tenantID, principalID, authorization string, prev cacheEntry) (cacheEntry, error) {

@@ -87,7 +87,7 @@ func TestCacheLogRetainsDetachedRequestContext(t *testing.T) {
 	m.cfg.Cache = writeErrorCache{NewMapCache()}
 	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), logContextKey{}, "request-1"))
 	cancel()
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer test"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer test"); err != nil {
 		t.Fatal(err)
 	}
 	h.requireCorrelated(t, "iam: writing cache entry")

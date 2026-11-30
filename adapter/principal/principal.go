@@ -26,6 +26,7 @@ func ResolvePrincipal(ctx context.Context) (iam.Principal, error) {
 	}
 	if principal.Run != nil {
 		p.Accountable = principal.Run.Accountable
+		p.Version = principal.Run.Version
 	}
 	return p, nil
 }

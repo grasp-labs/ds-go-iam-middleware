@@ -88,12 +88,13 @@ type holder struct {
 //
 // A principal without a tenant is refused the same way: the tenant scopes the
 // cache key, so accepting an empty one would let two tenants' entries collide.
-// So is an agent without an accountable principal, whose policies bound it.
+// So is an agent without an accountable principal, whose policies bound it, or
+// without the version its own policy is bound to.
 func (m *Middleware) newContext(ctx context.Context, authorization string) context.Context {
 	h := &holder{mw: m, authorization: authorization}
 	h.principal, h.err = m.cfg.Principal(ctx)
 	p := h.principal
-	if h.err == nil && (p.ID == "" || p.TenantID == "" || p.Kind == KindAgent && p.Accountable == "") {
+	if h.err == nil && (p.ID == "" || p.TenantID == "" || p.Kind == KindAgent && (p.Accountable == "" || p.Version < 1)) {
 		h.err = ErrNoPrincipal
 	}
 	return context.WithValue(ctx, ctxKey{}, h)
@@ -108,14 +109,18 @@ func (h *holder) load(ctx context.Context) (set, accountable *engine.Compiled, e
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.set == nil {
-		set, err := h.mw.load(ctx, h.principal.TenantID, h.principal.ID, h.authorization)
+		version := 0
+		if h.principal.Kind == KindAgent {
+			version = h.principal.Version
+		}
+		set, err := h.mw.load(ctx, h.principal.TenantID, h.principal.ID, version, h.authorization)
 		if err != nil {
 			return nil, nil, errors.Join(ErrPolicyResolution, err)
 		}
 		h.set = set
 	}
 	if h.principal.Kind == KindAgent && h.accountable == nil {
-		accountable, err := h.mw.load(ctx, h.principal.TenantID, h.principal.Accountable, h.authorization)
+		accountable, err := h.mw.load(ctx, h.principal.TenantID, h.principal.Accountable, 0, h.authorization)
 		if err != nil {
 			return nil, nil, errors.Join(ErrPolicyResolution, err)
 		}

@@ -434,7 +434,7 @@ func TestAgentBoundByAccountable(t *testing.T) {
 		}
 		return m.newContext(context.Background(), "")
 	}
-	ctx := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "alice"})
+	ctx := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "alice", Version: 1})
 
 	if d := Decide(ctx, Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); !d.Allowed {
 		t.Errorf("inside both grants = denied (%s), want allowed", d.Reason)
@@ -451,19 +451,23 @@ func TestAgentBoundByAccountable(t *testing.T) {
 		t.Errorf("Allow = %+v, want only projectx/**", cons.Allow)
 	}
 
-	noAccountable := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent})
-	if d := Decide(noAccountable, Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); !errors.Is(d.Err, ErrNoPrincipal) {
-		t.Errorf("agent without accountable: Err = %v, want ErrNoPrincipal", d.Err)
+	for name, p := range map[string]Principal{
+		"accountable": {ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Version: 1},
+		"version":     {ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "alice"},
+	} {
+		if d := Decide(agentCtx(p), Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); !errors.Is(d.Err, ErrNoPrincipal) {
+			t.Errorf("agent without %s: Err = %v, want ErrNoPrincipal", name, d.Err)
+		}
 	}
 
 	// An unresolvable accountable set is an outage, never the agent's own verdict.
-	unresolved := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "bob"})
+	unresolved := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "bob", Version: 1})
 	if d := Decide(unresolved, Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); d.Allowed || !errors.Is(d.Err, ErrPolicyResolution) {
 		t.Errorf("accountable set unresolved = %+v, want denied with ErrPolicyResolution", d)
 	}
 
 	// Conditions whose conjunction has no exact form must not reach a query.
-	inexpressible := agentCtx(Principal{ID: "agent-2", TenantID: tenantID, Kind: KindAgent, Accountable: "carol"})
+	inexpressible := agentCtx(Principal{ID: "agent-2", TenantID: tenantID, Kind: KindAgent, Accountable: "carol", Version: 1})
 	if _, err := Constrain(inexpressible, "file:listFiles", nil); !errors.Is(err, ErrPolicyNotEnforceable) {
 		t.Errorf("inexpressible intersection: err = %v, want ErrPolicyNotEnforceable", err)
 	}
@@ -498,11 +502,11 @@ func TestLoadCaches(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := m.load(context.Background(), tenantID, "user-1", "Bearer t")
+	first, err := m.load(context.Background(), tenantID, "user-1", 0, "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := m.load(context.Background(), tenantID, "user-1", "Bearer t")
+	second, err := m.load(context.Background(), tenantID, "user-1", 0, "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +519,7 @@ func TestLoadCaches(t *testing.T) {
 	}
 
 	now = now.Add(2 * time.Minute)
-	if _, err := m.load(context.Background(), tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(context.Background(), tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.calls != 2 {

@@ -32,7 +32,7 @@ e.Use(authz.Handler())
 
 `Principal` is `func(context.Context) (iam.Principal, error)` — read the ID and tenant from whatever your auth middleware already put in the context. This package never validates credentials.
 
-An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal, or it is refused as `ErrNoPrincipal`. It is held to both policy sets: `Decide` allows only what both allow, and `Constrain` returns their intersection (`engine.Intersect`). An intersection the engine cannot express exactly fails with `ErrPolicyNotEnforceable` instead of widening.
+An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal and `Version`, or it is refused as `ErrNoPrincipal`. Its own set is bound to that version and cached apart from every other version's. It is held to both policy sets: `Decide` allows only what both allow, and `Constrain` returns their intersection (`engine.Intersect`). An intersection the engine cannot express exactly fails with `ErrPolicyNotEnforceable` instead of widening.
 
 `ServiceID` is an optional opt-in: set it in `Config` (e.g. `ServiceID: "file"`) and compilation keeps actions for this service or `*`, while `Constrain` keeps allow and deny resource patterns for this service or `*`. The file service compiles `file:getFile` but drops `state:getJobs`. It sits above the fetcher seam, so it works for either policy source; left unset, the whole set is unchanged.
 
@@ -211,7 +211,7 @@ Fail static. When the IAM service is unreachable, a set fetched less than `MaxSt
 
 Checked. The policy set echoes the principal it belongs to, and a set naming anyone else is refused rather than compiled.
 
-Evictable. `Evict(tenantID, principalID)` drops one cached set so the next request resolves it afresh — for a service that observes its own permission-changing writes (ds-iam), calling it synchronously means zero revocation lag for those writes.
+Evictable. `Evict(tenantID, principalID)` drops one cached set so the next request resolves it afresh — for a service that observes its own permission-changing writes (ds-iam), calling it synchronously means zero revocation lag for those writes. `EvictVersion(tenantID, agentID, version)` does the same for one version of an agent.
 
 Revocation lag equals `TTL` (default 60s) while IAM is reachable. During an outage it can grow to `MaxStale` for a principal whose set was already cached — the price of staying up.
 

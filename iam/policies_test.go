@@ -66,7 +66,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 	m.cfg.Logger = slog.New(logs)
 	ctx := context.WithValue(t.Context(), logContextKey{}, "request-1")
 
-	fresh, err := m.load(ctx, tenantID, "user-1", "Bearer t")
+	fresh, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 	// The source goes down; past the TTL the entry is served stale.
 	f.fail = fmt.Errorf("%w: connection refused", ErrPolicySourceUnavailable)
 	now = now.Add(2 * time.Minute)
-	stale, err := m.load(ctx, tenantID, "user-1", "Bearer t")
+	stale, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
 	if err != nil {
 		t.Fatalf("within MaxStale, want stale set, got error: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 	}
 
 	// Within the cooldown no fetch is retried.
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != 2 {
@@ -96,7 +96,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 
 	// Past the cooldown the source is retried, fails again, still serves stale.
 	now = now.Add(revalidateCooldown + time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != 3 {
@@ -105,7 +105,7 @@ func TestLoadServesStaleDuringOutage(t *testing.T) {
 
 	// Past MaxStale the outage surfaces instead of the stale set.
 	now = now.Add(10 * time.Minute)
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); !errors.Is(err, ErrPolicySourceUnavailable) {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); !errors.Is(err, ErrPolicySourceUnavailable) {
 		t.Fatalf("past MaxStale, want ErrPolicySourceUnavailable, got %v", err)
 	}
 }
@@ -117,26 +117,26 @@ func TestLoadRecoversAfterOutage(t *testing.T) {
 	m := newStaleTestMiddleware(t, f, &now)
 	ctx := context.Background()
 
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	f.fail = fmt.Errorf("%w: connection refused", ErrPolicySourceUnavailable)
 	now = now.Add(2 * time.Minute)
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	f.fail = nil
 	now = now.Add(revalidateCooldown + time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Fresh again: within the TTL of the recovery fetch, nothing is fetched.
 	before := f.count()
 	now = now.Add(30 * time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != before {
@@ -151,13 +151,13 @@ func TestLoadDoesNotServeStaleOnRejectedToken(t *testing.T) {
 	m := newStaleTestMiddleware(t, f, &now)
 	ctx := context.Background()
 
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 
 	f.fail = ErrTokenRejected
 	now = now.Add(2 * time.Minute)
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); !errors.Is(err, ErrTokenRejected) {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); !errors.Is(err, ErrTokenRejected) {
 		t.Fatalf("want ErrTokenRejected surfaced, got %v", err)
 	}
 }
@@ -196,13 +196,13 @@ func TestLoadRevalidatesWith304(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	first, err := m.load(ctx, tenantID, "user-1", "Bearer t")
+	first, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	now = now.Add(2 * time.Minute)
-	revalidated, err := m.load(ctx, tenantID, "user-1", "Bearer t")
+	revalidated, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestLoadRevalidatesWith304(t *testing.T) {
 
 	// The 304 reset the clock: within the new TTL nothing is fetched.
 	now = now.Add(30 * time.Second)
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.calls != 2 {
@@ -245,10 +245,10 @@ func TestEvict(t *testing.T) {
 	m := newStaleTestMiddleware(t, f, &now)
 	ctx := context.Background()
 
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != 1 {
@@ -258,11 +258,41 @@ func TestEvict(t *testing.T) {
 	if err := m.Evict(tenantID, "user-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.load(ctx, tenantID, "user-1", "Bearer t"); err != nil {
+	if _, err := m.load(ctx, tenantID, "user-1", 0, "Bearer t"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count() != 2 {
 		t.Errorf("fetches after evict = %d, want 2 (entry was dropped)", f.count())
+	}
+}
+
+// Each version of an agent has its own set, apart from any principal's, and
+// EvictVersion drops one version alone.
+func TestLoadKeepsVersionsApart(t *testing.T) {
+	f := &flakyFetcher{raw: fixture(t)}
+	now := time.Now().UTC()
+	m := newStaleTestMiddleware(t, f, &now)
+	ctx := context.Background()
+
+	for _, version := range []int{0, 1, 2, 1, 2, 0} {
+		if _, err := m.load(ctx, tenantID, "user-1", version, "Bearer t"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count() != 3 {
+		t.Fatalf("fetches = %d, want 3 (one per version)", f.count())
+	}
+
+	if err := m.EvictVersion(tenantID, "user-1", 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{0, 1, 2} {
+		if _, err := m.load(ctx, tenantID, "user-1", version, "Bearer t"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count() != 4 {
+		t.Errorf("fetches after evicting version 2 = %d, want 4", f.count())
 	}
 }
 
@@ -331,7 +361,7 @@ func TestLoadFiltersByService(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	set, err := m.load(context.Background(), tenantID, "user-1", "")
+	set, err := m.load(context.Background(), tenantID, "user-1", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +391,7 @@ func TestLoadFiltersToEmptySet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	set, err := m.load(context.Background(), tenantID, "user-1", "")
+	set, err := m.load(context.Background(), tenantID, "user-1", 0, "")
 	if err != nil {
 		t.Fatalf("empty filtered set must compile, got error: %v", err)
 	}

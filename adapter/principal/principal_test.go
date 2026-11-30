@@ -75,9 +75,9 @@ func TestResolvePrincipal(t *testing.T) {
 				Kind:     requestctx.KindAgent,
 				ID:       "agent-1",
 				TenantID: tenantID,
-				Run:      &claims.Run{Accountable: "alice@example.com"},
+				Run:      &claims.Run{Accountable: "alice@example.com", Version: 3},
 			}),
-			want: iam.Principal{ID: "agent-1", TenantID: tenantID.String(), Kind: requestctx.KindAgent, Accountable: "alice@example.com"},
+			want: iam.Principal{ID: "agent-1", TenantID: tenantID.String(), Kind: requestctx.KindAgent, Accountable: "alice@example.com", Version: 3},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
