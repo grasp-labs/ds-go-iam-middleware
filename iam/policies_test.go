@@ -252,11 +252,9 @@ func TestInvalidate(t *testing.T) {
 		invalidate  func(*Middleware)
 		wantFetches int
 	}{
-		"the tenant":              {func(m *Middleware) { m.Invalidate(tenantID) }, 3},
-		"another tenant":          {func(m *Middleware) { m.Invalidate("33333333-3333-4333-8333-333333333333") }, 2},
-		"every tenant":            {func(m *Middleware) { m.InvalidateAll() }, 4},
-		"deprecated Evict":        {func(m *Middleware) { _ = m.Evict(tenantID, "user-1") }, 3},
-		"deprecated EvictVersion": {func(m *Middleware) { _ = m.EvictVersion(tenantID, "agent-1", 2) }, 3},
+		"the tenant":     {func(m *Middleware) { m.Invalidate(tenantID) }, 3},
+		"another tenant": {func(m *Middleware) { m.Invalidate("33333333-3333-4333-8333-333333333333") }, 2},
+		"every tenant":   {func(m *Middleware) { m.InvalidateAll() }, 4},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &flakyFetcher{raw: fixture(t)}

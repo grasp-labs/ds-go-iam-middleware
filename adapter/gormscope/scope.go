@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/grasp-labs/ds-go-iam-middleware/iam"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/iam"
 	"github.com/grasp-labs/ds-go-policy/adapter/sqlfilter"
 	"github.com/grasp-labs/ds-go-policy/engine"
 	"gorm.io/gorm"

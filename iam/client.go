@@ -12,9 +12,9 @@ import (
 )
 
 // PolicyFetcher is the data-plane seam: everything above it — cache, ages,
-// compile, Decide, Constrain — is fetcher-agnostic. HTTPFetcher is the default
-// for every service; ds-iam, which owns the tables, adapts its own resolution
-// service instead of calling itself over HTTP.
+// compile, Decide, Constrain — is fetcher-agnostic. NewHTTPFetcher's is the
+// one for every service; ds-iam, which owns the tables, adapts its own
+// resolution service instead of calling itself over HTTP.
 type PolicyFetcher interface {
 	// FetchPolicies retrieves the policy set in force for (tenantID,
 	// principalID). authorization is the caller's Authorization header value:
@@ -54,7 +54,7 @@ const CodePrincipalRefused = "principal_refused"
 // returns true is ErrTokenRejected; any other is an outage.
 type Credential func(ctx context.Context, authorization string) (string, error)
 
-type exchangingFetcher struct {
+type httpFetcher struct {
 	baseURL    string
 	credential Credential
 	client     *http.Client
@@ -71,75 +71,34 @@ func NewHTTPFetcher(baseURL string, credential Credential, client *http.Client) 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &exchangingFetcher{baseURL: baseURL, credential: credential, client: client}, nil
+	return &httpFetcher{baseURL: baseURL, credential: credential, client: client}, nil
 }
 
-func (f *exchangingFetcher) FetchPolicies(ctx context.Context, _, principalID, authorization, etag string) (FetchResult, error) {
-	exchanged, err := exchange(ctx, f.credential, authorization)
-	if err != nil {
-		return FetchResult{}, err
-	}
-	return get(ctx, f.client, f.baseURL, principalID, exchanged, etag)
-}
-
-// HTTPFetcher is the fetcher of a service that has not moved to
-// NewHTTPFetcher: it passes the caller's own token on to the IAM API.
-//
-// Deprecated: use NewHTTPFetcher, which never does.
-type HTTPFetcher struct {
-	BaseURL string
-	Client  *http.Client
-
-	// Credential, when set, is called as a Credential is, except for an app
-	// principal. Nil passes the caller's header on unchanged.
-	Credential func(ctx context.Context, authorization string) (string, error)
-}
-
-func (f *HTTPFetcher) FetchPolicies(ctx context.Context, _, principalID, authorization, etag string) (FetchResult, error) {
-	p, _ := PrincipalFromContext(ctx)
-	if f.Credential != nil && authorization != "" && p.Kind != KindApp {
-		var err error
-		if authorization, err = exchange(ctx, f.Credential, authorization); err != nil {
-			return FetchResult{}, err
-		}
-	}
-	client := f.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	return get(ctx, client, strings.TrimRight(f.BaseURL, "/"), principalID, authorization, etag)
-}
-
-func exchange(ctx context.Context, credential Credential, authorization string) (string, error) {
+func (f *httpFetcher) FetchPolicies(ctx context.Context, _, principalID, authorization, etag string) (FetchResult, error) {
 	if authorization == "" {
-		return "", fmt.Errorf("%w: the request carried none", ErrTokenRejected)
+		return FetchResult{}, fmt.Errorf("%w: the request carried none", ErrTokenRejected)
 	}
-	exchanged, err := credential(ctx, authorization)
+	exchanged, err := f.credential(ctx, authorization)
 	var rejected interface{ TokenRejected() bool }
 	switch {
 	case errors.As(err, &rejected) && rejected.TokenRejected():
-		return "", fmt.Errorf("%w: %w", ErrTokenRejected, err)
+		return FetchResult{}, fmt.Errorf("%w: %w", ErrTokenRejected, err)
 	case err != nil:
-		return "", fmt.Errorf("%w: credential: %w", ErrPolicySourceUnavailable, err)
+		return FetchResult{}, fmt.Errorf("%w: credential: %w", ErrPolicySourceUnavailable, err)
 	}
-	return exchanged, nil
-}
 
-func get(ctx context.Context, client *http.Client, baseURL, principalID, authorization, etag string) (FetchResult, error) {
-	endpoint := baseURL + "/principal/" + url.PathEscape(principalID) + "/policies/"
+	endpoint := f.baseURL + "/principal/" + url.PathEscape(principalID) + "/policies/"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return FetchResult{}, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if authorization != "" {
-		req.Header.Set("Authorization", authorization)
-	}
+	req.Header.Set("Authorization", exchanged)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
 
-	resp, err := client.Do(req)
+	resp, err := f.client.Do(req)
 	if err != nil {
 		return FetchResult{}, fmt.Errorf("%w: %w", ErrPolicySourceUnavailable, err)
 	}

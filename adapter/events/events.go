@@ -6,7 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/grasp-labs/ds-event-stream-go-sdk/models"
 
-	"github.com/grasp-labs/ds-go-iam-middleware/iam"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/iam"
 )
 
 // Apply puts out of date what one ds-iam change may have altered: the

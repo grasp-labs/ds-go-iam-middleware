@@ -16,8 +16,8 @@ Policy semantics live in [ds-go-policy](https://github.com/grasp-labs/ds-go-poli
 import (
     "github.com/grasp-labs/ds-go-echo-middleware/v4/middleware/exchange"
     "github.com/grasp-labs/ds-go-echo-middleware/v4/middleware/exchange/awsidentity"
-    "github.com/grasp-labs/ds-go-iam-middleware/adapter/principal"
-    "github.com/grasp-labs/ds-go-iam-middleware/iam"
+    "github.com/grasp-labs/ds-go-iam-middleware/v2/adapter/principal"
+    "github.com/grasp-labs/ds-go-iam-middleware/v2/iam"
 )
 
 idp, err := exchange.New(cfg.Issuer(), cfg.ClientID(), awsidentity.Assertion(awsCfg), nil)
@@ -42,17 +42,16 @@ if err != nil {
 e.Use(authz.Handler())
 ```
 
-### Deprecated
+### From v1
 
-A service wired before v1.9 builds and behaves as it did. What it uses is deprecated, and goes when the last service has moved:
+v1 keeps working for a service that has not moved; v2 is imported as `github.com/grasp-labs/ds-go-iam-middleware/v2` and needs ds-go-echo-middleware v4.
 
-| Deprecated | Use |
+| v1 | v2 |
 | -- | -- |
-| `&iam.HTTPFetcher{BaseURL: …}`, which passes the caller's own token on to IAM when it has no `Credential`, and for an app | `iam.NewHTTPFetcher(url, credential, client)`, which fails without a credential and exchanges every caller's token |
-| `Evict`, `EvictVersion` (now `Invalidate` for the whole tenant) | `Invalidate(tenantID)`, `InvalidateAll()`, and `adapter/events` |
-| `iam.KindApp` | nothing: an app is no exception |
-
-Two things changed for every service. A `403` by which IAM refuses the principal (`code: principal_refused`) was an outage, served from cache; it is a denial, `ErrAccessDenied`. An agent's accountable was cached under the accountable's own key; it is cached for that agent alone.
+| `&iam.HTTPFetcher{BaseURL: …}`, which passed the caller's own token on to IAM when it had no `Credential`, and for an app | `iam.NewHTTPFetcher(url, credential, client)`, which fails without a credential and exchanges every caller's token |
+| `Evict`, `EvictVersion` | `Invalidate(tenantID)`, `InvalidateAll()`, and `adapter/events` |
+| `iam.KindApp` | gone: an app is no exception |
+| `principal.ResolvePrincipal` read ds-go-echo-middleware v3's principal | reads v4's only |
 
 `Principal` is `func(context.Context) (iam.Principal, error)` — read the ID and tenant from whatever your auth middleware already put in the context. This package never validates credentials.
 
@@ -64,7 +63,7 @@ An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal 
 
 `Handler` captures the request's `Authorization` header. The token in it names this service, and `NewHTTPFetcher` does not pass it on: when the principal's policies are fetched, the fetcher's credential exchanges it for one addressed to the IAM API (RFC 8693), with the service's `act` grant, so the IAM API's own tenant scoping applies. This holds for a user, an app and an agent alike. A credential error whose `TokenRejected()` returns true is `ErrTokenRejected`; any other is an outage, served from cache within `MaxStale`.
 
-With [ds-go-echo-middleware](https://github.com/grasp-labs/ds-go-echo-middleware) v4, or v3 until the service has moved, use `principal.ResolvePrincipal` as shown above. It reads the normalized identity from standard `context.Context` through `requestctx.GetPrincipal`, preserves the subject verbatim, and converts the tenant UUID to a string. A missing identity, empty subject, or zero tenant returns `iam.ErrNoPrincipal`. It reads only the normalized principal; legacy claims alone do not satisfy it.
+With [ds-go-echo-middleware](https://github.com/grasp-labs/ds-go-echo-middleware) v4, use `principal.ResolvePrincipal` as shown above. It reads the normalized identity from standard `context.Context` through `requestctx.GetPrincipal`, preserves the subject verbatim, and converts the tenant UUID to a string. A missing identity, empty subject, or zero tenant returns `iam.ErrNoPrincipal`. It reads only the normalized principal; legacy claims alone do not satisfy it.
 
 The adapter does not authenticate requests or fetch policies. Order the stack accordingly: request id, authentication, then `authz.Handler()`. Services using another authentication implementation can continue supplying their own `Config.Principal` callback.
 
@@ -166,8 +165,8 @@ publication rules:
 
 ```go
 import (
-    "github.com/grasp-labs/ds-go-iam-middleware/adapter/gormscope"
-    "github.com/grasp-labs/ds-go-iam-middleware/iam"
+    "github.com/grasp-labs/ds-go-iam-middleware/v2/adapter/gormscope"
+    "github.com/grasp-labs/ds-go-iam-middleware/v2/iam"
 )
 
 var listGuard = iam.Guard[gormscope.Scope]{

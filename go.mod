@@ -1,11 +1,10 @@
-module github.com/grasp-labs/ds-go-iam-middleware
+module github.com/grasp-labs/ds-go-iam-middleware/v2
 
 go 1.27.3
 
 require (
 	github.com/google/uuid v1.6.0
 	github.com/grasp-labs/ds-event-stream-go-sdk v1.1.0
-	github.com/grasp-labs/ds-go-echo-middleware/v3 v3.4.0
 	github.com/grasp-labs/ds-go-echo-middleware/v4 v4.0.0
 	github.com/grasp-labs/ds-go-policy v1.9.0
 	github.com/labstack/echo/v4 v4.16.6

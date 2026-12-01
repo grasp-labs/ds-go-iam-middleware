@@ -6,12 +6,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	claimsv3 "github.com/grasp-labs/ds-go-echo-middleware/v3/middleware/claims"
-	requestctxv3 "github.com/grasp-labs/ds-go-echo-middleware/v3/middleware/requestctx"
 	"github.com/grasp-labs/ds-go-echo-middleware/v4/middleware/claims"
 	"github.com/grasp-labs/ds-go-echo-middleware/v4/middleware/requestctx"
-	"github.com/grasp-labs/ds-go-iam-middleware/adapter/principal"
-	"github.com/grasp-labs/ds-go-iam-middleware/iam"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/adapter/principal"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/iam"
 )
 
 func TestResolvePrincipal(t *testing.T) {
@@ -80,32 +78,6 @@ func TestResolvePrincipal(t *testing.T) {
 				Run:      &claims.Run{Accountable: "alice@example.com", Version: 3},
 			}),
 			want: iam.Principal{ID: "agent-1", TenantID: tenantID.String(), Kind: requestctx.KindAgent, Accountable: "alice@example.com", Version: 3},
-		},
-		{
-			name: "a service still on echo-middleware v3: user",
-			ctx: requestctxv3.SetPrincipal(t.Context(), requestctxv3.Principal{
-				Kind:     requestctxv3.KindUser,
-				ID:       "alice@example.com",
-				TenantID: tenantID,
-			}),
-			want: iam.Principal{ID: "alice@example.com", TenantID: tenantID.String(), Kind: requestctx.KindUser},
-		},
-		{
-			name: "a service still on echo-middleware v3: agent",
-			ctx: requestctxv3.SetPrincipal(t.Context(), requestctxv3.Principal{
-				Kind:     requestctxv3.KindAgent,
-				ID:       "agent-1",
-				TenantID: tenantID,
-				Run:      &claimsv3.Run{Accountable: "alice@example.com", Version: 3},
-			}),
-			want: iam.Principal{ID: "agent-1", TenantID: tenantID.String(), Kind: requestctx.KindAgent, Accountable: "alice@example.com", Version: 3},
-		},
-		{
-			name: "a service still on echo-middleware v3: zero tenant",
-			ctx: requestctxv3.SetPrincipal(t.Context(), requestctxv3.Principal{
-				ID: "alice@example.com",
-			}),
-			wantErr: iam.ErrNoPrincipal,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"github.com/grasp-labs/ds-go-policy/crn"
 	"github.com/labstack/echo/v4"
 
-	"github.com/grasp-labs/ds-go-iam-middleware/adapter/events"
-	"github.com/grasp-labs/ds-go-iam-middleware/iam"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/adapter/events"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/iam"
 )
 
 // countingFetcher answers every principal with an empty set and counts.

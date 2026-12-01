@@ -52,14 +52,8 @@ type Principal struct {
 	Version int
 }
 
-const (
-	// KindApp marks a machine app's token.
-	//
-	// Deprecated: only HTTPFetcher tells an app apart.
-	KindApp = "app"
-	// KindAgent marks an agent run's token.
-	KindAgent = "agent"
-)
+// KindAgent marks an agent run's token.
+const KindAgent = "agent"
 
 type Config struct {
 	// Fetcher retrieves policy documents. Required.

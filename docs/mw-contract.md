@@ -125,9 +125,9 @@ tenant scoping then applies unchanged; the `tenantID` argument is unused,
 because the token already scopes the tenant. This is the same for a user, an
 app and an agent.
 
-A service that has not moved to this wiring passes the caller's own token on
-instead, which the IAM API accepts from a user or an app while it is served on
-the old domain. That fetcher is deprecated.
+A service still on v1 of this module passes the caller's own token on instead,
+which the IAM API accepts from a user or an app while it is served on the old
+domain.
 
 **The in-process fetcher** exists because ds-iam enforces access with the same
 middleware, and the service calling itself over HTTPS would be a needless hop

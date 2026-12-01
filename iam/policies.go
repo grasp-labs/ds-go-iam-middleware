@@ -85,23 +85,6 @@ func (m *Middleware) InvalidateAll() {
 	m.changes.all++
 }
 
-// Evict puts a principal's cached policy set out of date.
-//
-// Deprecated: use Invalidate, which Evict calls for the whole tenant: the set
-// also answers for the agents the principal is accountable for.
-func (m *Middleware) Evict(tenantID, _ string) error {
-	m.Invalidate(tenantID)
-	return nil
-}
-
-// EvictVersion puts the cached policy set of an agent's version out of date.
-//
-// Deprecated: use Invalidate, which EvictVersion calls for the whole tenant.
-func (m *Middleware) EvictVersion(tenantID, _ string, _ int) error {
-	m.Invalidate(tenantID)
-	return nil
-}
-
 // revalidateCooldown is how long a stale entry is served without retrying the
 // policy source after a failed revalidation. During an outage, one principal
 // costs one fetch round trip per cooldown instead of one per request.

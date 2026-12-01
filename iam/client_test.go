@@ -69,9 +69,7 @@ type rejectedErr struct{}
 func (rejectedErr) Error() string       { return "refused" }
 func (rejectedErr) TokenRejected() bool { return true }
 
-// NewHTTPFetcher exchanges every caller's token. The deprecated literal keeps
-// what a service that has not moved relies on: the caller's header passed on
-// when there is no credential, and for an app.
+// The fetcher exchanges every caller's token, an app's too.
 func TestHTTPFetcherAuthorization(t *testing.T) {
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,29 +79,19 @@ func TestHTTPFetcherAuthorization(t *testing.T) {
 	defer srv.Close()
 
 	user := context.Background()
-	app, err := NewTestContext(user, Principal{ID: "client:etl", TenantID: tenantID, Kind: KindApp}, nil)
+	app, err := NewTestContext(user, Principal{ID: "client:etl", TenantID: tenantID, Kind: "app"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	for name, tc := range map[string]struct {
-		fetcher PolicyFetcher
-		ctx     context.Context
-		want    string
-	}{
-		"new, user":                       {newTestFetcher(t, srv.URL, forIAM), user, "Bearer tok-for-iam"},
-		"new, app":                        {newTestFetcher(t, srv.URL, forIAM), app, "Bearer tok-for-iam"},
-		"deprecated, no credential":       {&HTTPFetcher{BaseURL: srv.URL + "/"}, user, "Bearer tok"},
-		"deprecated, credential, user":    {&HTTPFetcher{BaseURL: srv.URL, Credential: forIAM}, user, "Bearer tok-for-iam"},
-		"deprecated, credential, app":     {&HTTPFetcher{BaseURL: srv.URL, Credential: forIAM}, app, "Bearer tok"},
-		"deprecated, its own HTTP client": {&HTTPFetcher{BaseURL: srv.URL, Client: srv.Client()}, user, "Bearer tok"},
-	} {
+	f := newTestFetcher(t, srv.URL, forIAM)
+	for name, ctx := range map[string]context.Context{"user": user, "app": app} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := tc.fetcher.FetchPolicies(tc.ctx, tenantID, "p", "Bearer tok", ""); err != nil {
+			if _, err := f.FetchPolicies(ctx, tenantID, "p", "Bearer tok", ""); err != nil {
 				t.Fatal(err)
 			}
-			if got != tc.want {
-				t.Errorf("Authorization = %q, want %q", got, tc.want)
+			if got != "Bearer tok-for-iam" {
+				t.Errorf("Authorization = %q, want the exchanged token", got)
 			}
 		})
 	}

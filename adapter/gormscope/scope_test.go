@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/grasp-labs/ds-go-iam-middleware/adapter/gormscope"
-	"github.com/grasp-labs/ds-go-iam-middleware/iam"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/adapter/gormscope"
+	"github.com/grasp-labs/ds-go-iam-middleware/v2/iam"
 	"github.com/grasp-labs/ds-go-policy/adapter/sqlfilter"
 	"github.com/grasp-labs/ds-go-policy/crn"
 	"github.com/grasp-labs/ds-go-policy/engine"
