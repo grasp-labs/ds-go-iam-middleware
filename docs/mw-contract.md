@@ -40,10 +40,22 @@ if !decision.Allowed {
 }
 ```
 
+An `ask` statement on an allowed request sets `decision.Ask`: the request may
+run only after a person approves it. `Allowed` is then false, so a handler that
+does not handle approval refuses it.
+
+`Decide` keeps no approval state, so it answers `Ask` again after a person
+approves. A resumed call runs `Decide` again: a deny refuses it, and an ask runs
+only with an approval the service has matched to the same principal, action,
+resource and request.
+
 **`Constrain`** is the list-shaped check: it returns the surviving allow/deny
 patterns for an action, which a storage adapter (e.g. `sqlfilter`) turns into
 a WHERE clause. Point checks and list filters share one matcher, so they can
 never disagree. A list endpoint must never loop `Decide` over rows.
+
+`Constrain` ignores `ask` statements. An action that may need approval must be
+checked with `Decide`, never scoped through `Constrain` alone.
 
 The first `Decide` or `Constrain` call loads the compiled policy set for
 `(tenant, sub)` from cache or the policy source. Later checks in the same
@@ -51,15 +63,16 @@ request reuse that set. Routes that make no authorization checks do not load
 policies.
 
 An agent is held to two sets: the policy bound to its run's version, and its
-run's accountable's. `Decide` allows what both allow and `Constrain` returns
-their intersection. The accountable's set is resolved and cached for that
-agent alone, so the policy source answers for each agent and may refuse one.
+run's accountable's. `Decide` returns the stricter outcome of the two (deny over
+ask over allow) and `Constrain` returns their intersection. The accountable's
+set is resolved and cached for that agent alone, so the policy source answers
+for each agent and may refuse one.
 
 **`Guard[Result]`** binds an `Action` to point checks and constraint conversion.
 Its `Require(ctx, req)` method calls `Decide` with the guard's action, replacing
 `req.Action` and preserving all other request fields. It returns `nil` for an
-allow, wraps `iam.ErrAccessDenied` for a denial, and returns decision errors
-unchanged. `Require` does not need a converter.
+allow, wraps `iam.ErrAccessDenied` for a denial or an ask, and returns decision
+errors unchanged. `Require` does not need a converter.
 
 Its `Constrain(ctx)` method calls `Constrain` without request attributes, then
 converts the complete constraints into a query scope or other result. The
@@ -192,7 +205,8 @@ Decisions fail closed; availability degrades before correctness does.
 
 | Situation | Behavior |
 |---|---|
-| Set resolved, statement denies or nothing matches | `403`, reason logged (`sid` or implicit deny) |
+| Set resolved, statement denies or nothing matches | `403`, reason logged (`sid` and policy id, or implicit deny) |
+| Set resolved, an allow and an ask match and no deny does | `Decision.Ask`, logged as `iam: ask` with the `sid` and policy id. The service waits for approval, or refuses with `403` |
 | Set resolved, a conditional or row-specific deny cannot be evaluated for a create | Service returns `ErrPolicyNotEnforceable`; refusal details stay in logs |
 | Policy source refuses the principal (`403` with `code: principal_refused`): an agent suspended, or not held to its run's accountable | `403`, and the cached set is dropped so no later outage serves it |
 | Any other `403` on the way to the policy source: a firewall, or a set the caller may not read | An outage, as below: it is not the source's answer about the principal |

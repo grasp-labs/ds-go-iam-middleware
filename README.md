@@ -55,7 +55,7 @@ v1 keeps working for a service that has not moved; v2 is imported as `github.com
 
 `Principal` is `func(context.Context) (iam.Principal, error)` — read the ID and tenant from whatever your auth middleware already put in the context. This package never validates credentials.
 
-An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal and `Version`, or it is refused as `ErrNoPrincipal`. Its own set is bound to that version and cached apart from every other version's. Its accountable's set is cached for that agent alone: IAM answers for each agent, and may refuse one. It is held to both policy sets: `Decide` allows only what both allow, and `Constrain` returns their intersection (`engine.Intersect`). An intersection the engine cannot express exactly fails with `ErrPolicyNotEnforceable` instead of widening.
+An agent (`Kind == iam.KindAgent`) must carry its run's `Accountable` principal and `Version`, or it is refused as `ErrNoPrincipal`. Its own set is bound to that version and cached apart from every other version's. Its accountable's set is cached for that agent alone: IAM answers for each agent, and may refuse one. It is held to both policy sets: `Decide` returns the stricter outcome of the two (deny over ask over allow), and `Constrain` returns their intersection (`engine.Intersect`). An intersection the engine cannot express exactly fails with `ErrPolicyNotEnforceable` instead of widening.
 
 `ServiceID` is an optional opt-in: set it in `Config` (e.g. `ServiceID: "file"`) and compilation keeps actions for this service or `*`, while `Constrain` keeps allow and deny resource patterns for this service or `*`. The file service compiles `file:getFile` but drops `state:getJobs`. It sits above the fetcher seam, so it works for either policy source; left unset, the whole set is unchanged.
 
@@ -95,6 +95,10 @@ case !d.Allowed:
 
 `Decide` returns no error, so no error path can be mistaken for permission.
 
+An `ask` statement on an allowed request gives `d.Ask`: the request may run only after a person approves it. `Allowed` is then false, so the switch above refuses it. A handler that can wait for approval checks `d.Ask` before `!d.Allowed`.
+
+`Decide` keeps no approval state, so it answers `Ask` again after a person approves. A resumed call runs `Decide` again: a deny refuses it, and an ask runs only with an approval the service has matched to the same principal, action, resource and request.
+
 ## List endpoints
 
 A list or search has no concrete resource to point `Decide` at, and looping it over rows checks only what the query already returned. `Constrain` is the list-shaped half: it reduces the policy set to the allow/deny patterns that survive for the action, and an adapter from ds-go-policy turns them into a filter the storage layer enforces.
@@ -122,6 +126,8 @@ db.Where(where, args...).Find(&files)
 
 Unlike `Decide`, `Constrain` returns an error — a filter has no fail-closed zero value, and an unresolved policy set must abort the query rather than return an empty (or worse, unfiltered) result. Point checks and list filters share one matcher in ds-go-policy, so they can never disagree.
 
+`Constrain` ignores `ask` statements. An action that may need approval must be checked with `Decide`, never scoped through `Constrain` alone.
+
 The buckets matter more than the sentinels. A request that could not be decided must not read as a denial: `403` says "you may not", `503` says "we could not tell", and a caller retrying the first forever is a bug you will not see in the logs.
 
 | Error | Status | Meaning |
@@ -140,8 +146,8 @@ The buckets matter more than the sentinels. A request that could not be decided 
 
 `Guard[Result]` binds an action to point checks and a service-owned converter.
 `Require(ctx, req)` calls `Decide` with the guard's action, preserving other request
-fields. It returns `nil` for an allow, wraps `ErrAccessDenied` for a denial, and
-returns decision errors unchanged. It does not use `Convert`.
+fields. It returns `nil` for an allow, wraps `ErrAccessDenied` for a denial or an
+ask, and returns decision errors unchanged. It does not use `Convert`.
 
 `Constrain(ctx)` calls `Constrain` with no request attributes, then passes the
 complete constraints to `Convert`.

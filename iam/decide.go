@@ -33,8 +33,17 @@ type Request struct {
 type Decision struct {
 	Allowed bool
 
+	// Ask reports that the request may run only after a person approves it.
+	// Allowed is then false, so a caller that does not handle approval refuses
+	// the request.
+	Ask bool
+
 	// Reason is the matching statement's Sid, or "implicit deny".
 	Reason string
+
+	// PolicyID is the ID of the policy holding that statement, which a Sid
+	// alone does not identify. Empty when no statement decided.
+	PolicyID string
 
 	// Err is set when no decision could be reached: no principal, the token
 	// refused by IAM, IAM unreachable, policies that will not compile. Allowed
@@ -177,20 +186,38 @@ func Decide(ctx context.Context, req Request) Decision {
 		Context:           req.Context,
 	}
 	d := set.Decide(r)
-	if d.Allowed && accountable != nil {
-		if a := accountable.Decide(r); !a.Allowed {
+	// An agent is held to its accountable's set too, and the stricter outcome
+	// wins. Its own deny is already the strictest.
+	if accountable != nil && (d.Allowed || d.Ask) {
+		if a := accountable.Decide(r); strictness(a) > strictness(d) {
 			a.Reason = "accountable: " + a.Reason
 			d = a
 		}
 	}
 	// Info, not Debug: the deny rate is the signal watched during a rollout,
 	// and it must be visible at a production log level. Volume is bounded by
-	// the 403 rate, not the request rate.
-	if !d.Allowed {
+	// the 403 rate, not the request rate. An ask is logged apart, so it does
+	// not count as a denial.
+	switch {
+	case d.Ask:
+		h.mw.cfg.Logger.InfoContext(ctx, "iam: ask",
+			"principal_id", h.principal.ID, "action", req.Action, "reason", d.Reason, "policy_id", d.PolicyID)
+	case !d.Allowed:
 		h.mw.cfg.Logger.InfoContext(ctx, "iam: denied",
-			"principal_id", h.principal.ID, "action", req.Action, "reason", d.Reason)
+			"principal_id", h.principal.ID, "action", req.Action, "reason", d.Reason, "policy_id", d.PolicyID)
 	}
-	return Decision{Allowed: d.Allowed, Reason: d.Reason}
+	return Decision{Allowed: d.Allowed, Ask: d.Ask, Reason: d.Reason, PolicyID: d.PolicyID}
+}
+
+// strictness orders outcomes by how much they restrict: allow, ask, deny.
+func strictness(d engine.Decision) int {
+	switch {
+	case d.Allowed:
+		return 0
+	case d.Ask:
+		return 1
+	}
+	return 2
 }
 
 // Constrain is the list-shaped check: it reduces the principal's policy set to

@@ -407,6 +407,22 @@ func (f principalFetcher) FetchPolicies(_ context.Context, _, principalID, _, _ 
 	return FetchResult{Raw: []byte(f[principalID])}, nil
 }
 
+// context is a request context for p whose policy sets come from f.
+func (f principalFetcher) context(t *testing.T, p Principal) context.Context {
+	t.Helper()
+	m, err := New(Config{
+		Fetcher:         f,
+		Cache:           NewMapCache(),
+		CacheLifeWindow: DefaultCacheMaxStale,
+		Principal:       func(context.Context) (Principal, error) { return p, nil },
+		Logger:          slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.newContext(context.Background(), "")
+}
+
 // An agent never exceeds its run's accountable principal: both sets must allow.
 func TestAgentBoundByAccountable(t *testing.T) {
 	set := func(principal, path, conditions string) string {
@@ -421,19 +437,7 @@ func TestAgentBoundByAccountable(t *testing.T) {
 		"agent-2": set("agent-2", "**", like("a*")),
 		"carol":   set("carol", "**", like("*z")),
 	}
-	agentCtx := func(p Principal) context.Context {
-		m, err := New(Config{
-			Fetcher:         fetcher,
-			Cache:           NewMapCache(),
-			CacheLifeWindow: DefaultCacheMaxStale,
-			Principal:       func(context.Context) (Principal, error) { return p, nil },
-			Logger:          slog.New(slog.DiscardHandler),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m.newContext(context.Background(), "")
-	}
+	agentCtx := func(p Principal) context.Context { return fetcher.context(t, p) }
 	ctx := agentCtx(Principal{ID: "agent-1", TenantID: tenantID, Kind: KindAgent, Accountable: "alice", Version: 1})
 
 	if d := Decide(ctx, Request{Action: "file:getFile", Resource: resource(t, "projectx/app.json")}); !d.Allowed {

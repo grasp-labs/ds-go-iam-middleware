@@ -18,7 +18,8 @@ type Guard[Result any] struct {
 }
 
 // Require authorizes req using the guard's action, replacing req.Action.
-// It returns ErrAccessDenied for a denial and decision errors unchanged.
+// It returns ErrAccessDenied for a denial and decision errors unchanged. An ask
+// is a denial here: a call that can wait for approval uses Decide.
 func (g Guard[Result]) Require(ctx context.Context, req Request) error {
 	req.Action = g.Action
 	decision := Decide(ctx, req)
