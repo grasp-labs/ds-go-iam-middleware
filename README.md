@@ -97,7 +97,50 @@ case !d.Allowed:
 
 An `ask` statement on an allowed request gives `d.Ask`: the request may run only after a person approves it. `Allowed` is then false, so the switch above refuses it. A handler that can wait for approval checks `d.Ask` before `!d.Allowed`.
 
-`Decide` keeps no approval state, so it answers `Ask` again after a person approves. A resumed call runs `Decide` again: a deny refuses it, and an ask runs only with an approval the service has matched to the same principal, action, resource and request.
+`Decide` keeps no approval state, so it answers `Ask` again after a person approves. A resumed call runs `Decide` again: a deny refuses it, and an ask runs only with an approval the service has matched to the same principal, action, resource and request. Package `approval` does that.
+
+## Approvals
+
+Package `approval` is what a service does when a rule says ask. ds-config keeps the asks, their answers and the consents, and every request to it is made as the caller, with the `Authorization` header `Handler` captured (`iam.Authorization`).
+
+```go
+gate := approval.New(configURL, httpClient) // once
+
+admission, err := gate.Admit(ctx,
+    approval.Question{Action: "tools:invokeTool", Resources: crns, Context: attrs, ConsentKey: "tools:consent"},
+    approval.Call{Tool: tool, Paths: paths, InputArgs: approval.Shown(schema, input), ParametersHash: approval.Hash(input)},
+    session, // the conversation, as the caller sent it
+    ref,     // the approval the call is repeated under, as the caller sent it
+)
+var required *approval.Required
+switch {
+case errors.As(err, &required):
+    // Nothing ran. Answer with required.ID and required.Consentable.
+case err != nil:
+    // approval.ErrDenied, approval.ErrNoApproval, *approval.ConfigError, or iam's own.
+}
+failure := run()
+_ = admission.Settle(ctx, class(failure), detail(failure))
+```
+
+| The rules say | `Admit` |
+|---|---|
+| allow | admits the call. ds-config is not asked. |
+| deny | `ErrDenied`. |
+| ask, with `ref` | takes the one use approval `ref` holds for this tool and these arguments. ds-config refuses any other. `Settle` reports how the call ended. |
+| ask, covered by a consent | admits the call. |
+| ask | records the ask and returns `*Required`. |
+
+A consent skips the question only when the rule lets it: the ask must stop applying once `ConsentKey` reads `given`.
+
+```json
+{"effect": "ask", "actions": ["tools:invokeTool"], "resources": ["crn:aic:*:tools:*:send:**"],
+ "conditions": {"StringNotEquals": {"tools:consent": "given"}}}
+```
+
+An ask without that condition is asked every time, and costs no consent lookup. A consent that was found is reused for as long as ds-config's `Cache-Control` allows; one that was not is looked up again on the next call.
+
+`AdmitAll` decides several calls together and records one ask for all that wait. `Decide` answers allow, ask or deny without asking ds-config.
 
 ## List endpoints
 

@@ -280,6 +280,17 @@ func scopeToService(constraints engine.Constraints, serviceID string) engine.Con
 	})
 }
 
+// Authorization returns the caller's Authorization header as Handler received
+// it, or "" outside a request it served. A service sends it on when it calls
+// another service as the caller.
+func Authorization(ctx context.Context) string {
+	h, ok := ctx.Value(ctxKey{}).(*holder)
+	if !ok {
+		return ""
+	}
+	return h.authorization
+}
+
 // PrincipalFromContext returns the principal Handler resolved for this request.
 func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 	h, ok := ctx.Value(ctxKey{}).(*holder)

@@ -49,6 +49,13 @@ approves. A resumed call runs `Decide` again: a deny refuses it, and an ask runs
 only with an approval the service has matched to the same principal, action,
 resource and request.
 
+**Package `approval`** is that match, shared by every service that can wait for
+an answer. `Gate.Admit` decides a call and, on an ask, either takes the one use
+of the approval the caller names, finds a consent that covers the call, or
+records the ask in ds-config and returns `*Required`. It calls ds-config as the
+caller, with the `Authorization` header the resolver captured
+(`iam.Authorization`). It keeps no approval state: ds-config does.
+
 **`Constrain`** is the list-shaped check: it returns the surviving allow/deny
 patterns for an action, which a storage adapter (e.g. `sqlfilter`) turns into
 a WHERE clause. Point checks and list filters share one matcher, so they can
