@@ -15,8 +15,8 @@
 //	case err != nil:
 //		// Refused, or the rules or ds-config could not be read.
 //	}
-//	failure := run()
-//	admission.Settle(ctx, class(failure), detail(failure))
+//	ref, failure := run()
+//	admission.Settle(ctx, approval.Ending{ResultRef: ref, ErrorClass: class(failure), ErrorDetail: detail(failure)})
 package approval
 
 import (
@@ -146,15 +146,25 @@ type Admission struct {
 // rules or by a consent.
 func (a Admission) ApprovalRef() string { return a.ref }
 
-// Settle reports how a call that ran under an approval ended: failed with
-// errorClass and errorDetail, or done when errorClass is empty. It is owed
-// once the call has returned, whatever became of the request, so it does not
-// stop when ctx does. It does nothing for a call that ran under no approval.
-func (a Admission) Settle(ctx context.Context, errorClass, errorDetail string) error {
+// Ending is how a call that ran under an approval ended.
+type Ending struct {
+	// ResultRef names what the call left behind, where that can be named: the
+	// job it started, the message it queued, the file it made.
+	ResultRef string
+
+	// ErrorClass and ErrorDetail are set when the call failed. A call with no
+	// ErrorClass is done.
+	ErrorClass, ErrorDetail string
+}
+
+// Settle reports how a call that ran under an approval ended. It is owed once
+// the call has returned, whatever became of the request, so it does not stop
+// when ctx does. It does nothing for a call that ran under no approval.
+func (a Admission) Settle(ctx context.Context, e Ending) error {
 	if a.ref == "" {
 		return nil
 	}
-	return a.gate.settle(ctx, a.ref, a.call, errorClass, errorDetail)
+	return a.gate.settle(ctx, a.ref, a.call, e)
 }
 
 // Admit decides whether the caller's call runs now.

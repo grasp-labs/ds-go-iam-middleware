@@ -92,18 +92,19 @@ const settleTimeout = 10 * time.Second
 // settle reports how a claimed call ended. The request may be over by now,
 // cancelled or timed out, and the report is still owed: without it the
 // approval reads as running forever.
-func (g *Gate) settle(ctx context.Context, id string, c Call, errorClass, errorDetail string) error {
+func (g *Gate) settle(ctx context.Context, id string, c Call, e Ending) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
 
 	body := struct {
 		used
+		ResultRef   string  `json:"result_ref,omitempty"`
 		ErrorClass  *string `json:"error_class,omitempty"`
 		ErrorDetail *string `json:"error_detail,omitempty"`
-	}{used: used{c.Tool, c.ParametersHash}}
-	if errorClass != "" {
-		errorDetail = cutText(errorDetail)
-		body.ErrorClass, body.ErrorDetail = &errorClass, &errorDetail
+	}{used: used{c.Tool, c.ParametersHash}, ResultRef: e.ResultRef}
+	if e.ErrorClass != "" {
+		detail := cutText(e.ErrorDetail)
+		body.ErrorClass, body.ErrorDetail = &e.ErrorClass, &detail
 	}
 	_, err := g.do(ctx, http.MethodPost, "/llm/governance-approval/"+id+"/settle/", body, nil)
 	return err

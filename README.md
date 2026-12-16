@@ -119,8 +119,8 @@ case errors.As(err, &required):
 case err != nil:
     // approval.ErrDenied, approval.ErrNoApproval, *approval.ConfigError, or iam's own.
 }
-failure := run()
-_ = admission.Settle(ctx, class(failure), detail(failure))
+ref, failure := run() // ref: what the call left behind, a job or a file
+_ = admission.Settle(ctx, approval.Ending{ResultRef: ref, ErrorClass: class(failure), ErrorDetail: detail(failure)})
 ```
 
 | The rules say | `Admit` |

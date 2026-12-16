@@ -205,7 +205,7 @@ func TestAnAllowedCallAsksConfigNothing(t *testing.T) {
 		if err != nil || admission.ApprovalRef() != "" {
 			t.Fatalf("Admit = %+v, %v", admission, err)
 		}
-		if err := admission.Settle(ctx, "internal", "boom"); err != nil {
+		if err := admission.Settle(ctx, approval.Ending{ErrorClass: "internal", ErrorDetail: "boom"}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -399,10 +399,13 @@ func TestACallRepeatedUnderAnApprovalTakesItsUse(t *testing.T) {
 		// The request is over before the call's end is reported.
 		ended, cancel := context.WithCancel(ctx)
 		cancel()
-		if err := admission.Settle(ended, "upstream", strings.Repeat("x", 600)); err != nil {
+		if err := admission.Settle(ended, approval.Ending{ErrorClass: "upstream", ErrorDetail: strings.Repeat("x", 600)}); err != nil {
 			t.Fatal(err)
 		}
-		if err := admission.Settle(ended, "", "ignored"); err != nil {
+		if err := admission.Settle(ended, approval.Ending{ErrorDetail: "ignored"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := admission.Settle(ended, approval.Ending{ResultRef: "/channels/messages/m1"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -415,13 +418,14 @@ func TestACallRepeatedUnderAnApprovalTakesItsUse(t *testing.T) {
 		t.Errorf("claims = %+v, want one of %v as the caller", claims, used)
 	}
 	settled := cfg.sent("/" + approvalID + "/settle/")
-	if len(settled) != 2 || settled[0].auth != token {
-		t.Fatalf("settled = %+v, want two as the caller", settled)
+	if len(settled) != 3 || settled[0].auth != token {
+		t.Fatalf("settled = %+v, want three as the caller", settled)
 	}
 	failed := map[string]any{"tool": "send", "parameters_hash": call.ParametersHash,
 		"error_class": "upstream", "error_detail": strings.Repeat("x", 500) + "… (600 characters)"}
-	if !reflect.DeepEqual(settled[0].body, failed) || !reflect.DeepEqual(settled[1].body, used) {
-		t.Errorf("settled = %v then %v", settled[0].body, settled[1].body)
+	left := map[string]any{"tool": "send", "parameters_hash": call.ParametersHash, "result_ref": "/channels/messages/m1"}
+	if !reflect.DeepEqual(settled[0].body, failed) || !reflect.DeepEqual(settled[1].body, used) || !reflect.DeepEqual(settled[2].body, left) {
+		t.Errorf("settled = %v, then %v, then %v", settled[0].body, settled[1].body, settled[2].body)
 	}
 }
 
