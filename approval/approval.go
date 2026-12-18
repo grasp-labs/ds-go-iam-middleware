@@ -217,13 +217,16 @@ type Item struct {
 }
 
 // AdmitAll decides calls that are about to be made one after another, and asks
-// once for all of them that wait for a person.
+// about those that wait for a person: once for the calls that address the
+// same thing. Who may answer an ask follows from what its calls address, so
+// calls that address different things never share one.
 //
 // outcomes[i] is the answer for items[i]: Allowed when it may run now, by the
-// rules or by a consent. When any is Denied nothing is asked. Otherwise every
-// Asked one is listed in the one approval required names, and is then made
-// under it: Admit with required.ID as ref. required is nil when none waits.
-func (g *Gate) AdmitAll(ctx context.Context, items []Item, session string) (outcomes []Outcome, required *Required, err error) {
+// rules or by a consent. When any is Denied nothing is asked. Otherwise
+// required[i] is the approval an Asked items[i] waits for, and the call is
+// then made under it: Admit with required[i].ID as ref. required is nil when
+// none waits.
+func (g *Gate) AdmitAll(ctx context.Context, items []Item, session string) (outcomes []Outcome, required []*Required, err error) {
 	outcomes = make([]Outcome, len(items))
 	denied := false
 	for i, item := range items {
@@ -237,8 +240,13 @@ func (g *Gate) AdmitAll(ctx context.Context, items []Item, session string) (outc
 	}
 
 	session = conversation(session)
-	var asked []Call
-	consentable := true
+	type ask struct {
+		required *Required
+		calls    []Call
+	}
+	var asks []*ask
+	addressed := map[string]*ask{}
+	required = make([]*Required, len(items))
 	for i, item := range items {
 		if outcomes[i] != Asked {
 			continue
@@ -251,17 +259,25 @@ func (g *Gate) AdmitAll(ctx context.Context, items []Item, session string) (outc
 			outcomes[i] = Allowed
 			continue
 		}
-		asked = append(asked, item.Call)
-		consentable = consentable && skippable
+		key := item.Call.address()
+		a := addressed[key]
+		if a == nil {
+			a = &ask{required: &Required{Consentable: true}}
+			addressed[key], asks = a, append(asks, a)
+		}
+		a.calls = append(a.calls, item.Call)
+		a.required.Consentable = a.required.Consentable && skippable
+		required[i] = a.required
 	}
-	if len(asked) == 0 {
+	if len(asks) == 0 {
 		return outcomes, nil, nil
 	}
-	id, err := g.ask(ctx, asked, session, consentable)
-	if err != nil {
-		return nil, nil, err
+	for _, a := range asks {
+		if a.required.ID, err = g.ask(ctx, a.calls, session, a.required.Consentable); err != nil {
+			return nil, nil, err
+		}
 	}
-	return outcomes, &Required{ID: id, Consentable: consentable}, nil
+	return outcomes, required, nil
 }
 
 // decide is Decide, an ask being a refusal where there is nowhere to ask.

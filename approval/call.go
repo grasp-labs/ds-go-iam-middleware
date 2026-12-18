@@ -25,6 +25,12 @@ type Call struct {
 	ParametersHash string `json:"parameters_hash"`
 }
 
+// address is what the call addresses: its tool and paths. ds-config decides
+// who may answer an ask on these alone.
+func (c Call) address() string {
+	return fmt.Sprintf("%q %q", c.Tool, c.Paths)
+}
+
 // Hash identifies the arguments of a call. input must have been decoded from
 // JSON: encoding it back sorts its keys, so equal arguments hash alike.
 func Hash(input map[string]any) string {

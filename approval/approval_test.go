@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -139,14 +140,26 @@ func newConfig(t *testing.T) (*dsConfig, *approval.Gate) {
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		case strings.HasSuffix(r.URL.Path, "/governance-approval/"):
+			asks := 0
+			for _, sent := range cfg.requests {
+				if sent.path == r.URL.Path {
+					asks++
+				}
+			}
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"` + approvalID + `"}`))
+			_, _ = w.Write([]byte(`{"id":"` + nthApproval(asks) + `"}`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
 	}))
 	t.Cleanup(cfg.Close)
 	return cfg, approval.New(cfg.URL+"/", cfg.Client())
+}
+
+// nthApproval is the id ds-config answers its nth ask with, counted from 1:
+// approvalID with n as its last digit, so the first is approvalID.
+func nthApproval(n int) string {
+	return approvalID[:len(approvalID)-1] + strconv.Itoa(n)
 }
 
 // sent is the requests ds-config received whose path ends in suffix.
@@ -474,32 +487,39 @@ func TestWithNowhereToAskAnAskIsARefusal(t *testing.T) {
 	})
 }
 
-func TestSeveralCallsAreAskedAboutOnce(t *testing.T) {
+func TestCallsThatAddressTheSameThingAreAskedAboutOnce(t *testing.T) {
 	// send asks unless consented, a write under vault asks every time.
 	const rules = askSend + `,{"sid":"AskVault","effect":"ask","actions":["tools:invokeTool"],"resources":["crn:aic:*:tools:*:write:vault/**"]},
 		{"sid":"NoBilling","effect":"deny","actions":["tools:invokeTool"],"resources":["crn:aic:*:tools:*:write:billing/**"]}`
-	item := func(tool, path string) approval.Item {
-		return approval.Item{Question: question(t, tool, path), Call: approval.Call{Tool: tool, Paths: []string{path}, ParametersHash: tool + path}}
+	item := func(tool, path, hash string) approval.Item {
+		return approval.Item{Question: question(t, tool, path), Call: approval.Call{Tool: tool, Paths: []string{path}, ParametersHash: hash}}
 	}
-	cat, mail, post, secret, bill := item("cat", "files/a.md"), item("send", "channels/email/a@b.c"), item("post", "channels/slack/x"), item("write", "vault/key"), item("write", "billing/plan")
-	post.Question = mail.Question // asked as send is, and covered by no consent
+	cat, bill, secret := item("cat", "files/a.md", "c"), item("write", "billing/plan", "b"), item("write", "vault/key", "s")
+	mail, again, slack := item("send", "channels/email/a@b.c", "m1"), item("send", "channels/email/a@b.c", "m2"), item("send", "channels/slack/x", "m3")
+	post := item("post", "channels/slack/x", "p")
+	post.Question = slack.Question // asked as send is, and covered by no consent
 
-	for _, tc := range []struct {
-		name        string
-		items       []approval.Item
-		consents    []string
-		want        []approval.Outcome
-		asked       []string // the tools listed in the one ask
+	type ask struct {
+		hashes      []string // of the calls it lists
 		consentable bool
+	}
+	for _, tc := range []struct {
+		name     string
+		items    []approval.Item
+		consents []string
+		want     []approval.Outcome
+		asks     []ask
+		waits    []int // per item, the ask it waits for, counted from 1; 0 when it does not wait
 	}{
 		{"none waits", []approval.Item{cat, mail}, []string{"send in " + session},
-			[]approval.Outcome{approval.Allowed, approval.Allowed}, nil, false},
+			[]approval.Outcome{approval.Allowed, approval.Allowed}, nil, nil},
 		{"those that wait are listed", []approval.Item{cat, mail, post}, []string{"send in " + session},
-			[]approval.Outcome{approval.Allowed, approval.Allowed, approval.Asked}, []string{"post"}, true},
-		{"one asked every time", []approval.Item{mail, secret}, nil,
-			[]approval.Outcome{approval.Asked, approval.Asked}, []string{"send", "write"}, false},
+			[]approval.Outcome{approval.Allowed, approval.Allowed, approval.Asked}, []ask{{[]string{"p"}, true}}, []int{0, 0, 1}},
+		{"an ask for each thing addressed", []approval.Item{mail, secret, slack, again}, nil,
+			[]approval.Outcome{approval.Asked, approval.Asked, approval.Asked, approval.Asked},
+			[]ask{{[]string{"m1", "m2"}, true}, {[]string{"s"}, false}, {[]string{"m3"}, true}}, []int{1, 2, 3, 1}},
 		{"one refused", []approval.Item{mail, bill, cat}, nil,
-			[]approval.Outcome{approval.Asked, approval.Denied, approval.Allowed}, nil, false},
+			[]approval.Outcome{approval.Asked, approval.Denied, approval.Allowed}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, gate := newConfig(t)
@@ -508,32 +528,32 @@ func TestSeveralCallsAreAskedAboutOnce(t *testing.T) {
 			}
 			as(t, rules, func(ctx context.Context) {
 				outcomes, required, err := gate.AdmitAll(ctx, tc.items, session)
-				if err != nil || !slices.Equal(outcomes, tc.want) {
-					t.Fatalf("AdmitAll = %v, %v, want %v", outcomes, err, tc.want)
+				if err != nil || !slices.Equal(outcomes, tc.want) || len(required) != len(tc.waits) {
+					t.Fatalf("AdmitAll = %v, %v, %v, want %v", outcomes, required, err, tc.want)
 				}
-				if (required != nil) != (tc.asked != nil) {
-					t.Fatalf("required = %v", required)
-				}
-				if required != nil && *required != (approval.Required{ID: approvalID, Consentable: tc.consentable}) {
-					t.Errorf("required = %+v", *required)
+				for i, n := range tc.waits {
+					var want *approval.Required
+					if n > 0 {
+						want = &approval.Required{ID: nthApproval(n), Consentable: tc.asks[n-1].consentable}
+					}
+					if !reflect.DeepEqual(required[i], want) {
+						t.Errorf("required[%d] = %+v, want %+v", i, required[i], want)
+					}
 				}
 			})
-			asks := cfg.sent("/llm/governance-approval/")
-			if tc.asked == nil {
-				if len(asks) != 0 {
-					t.Errorf("asks = %v, want none", asks)
+			var asks []ask
+			for _, sent := range cfg.sent("/llm/governance-approval/") {
+				a := ask{consentable: sent.body["consentable"].(bool)}
+				for _, c := range sent.body["calls"].([]any) {
+					a.hashes = append(a.hashes, c.(map[string]any)["parameters_hash"].(string))
 				}
-				return
+				if sent.body["session_id"] != session {
+					t.Errorf("an ask names session %v", sent.body["session_id"])
+				}
+				asks = append(asks, a)
 			}
-			if len(asks) != 1 || asks[0].body["consentable"] != tc.consentable || asks[0].body["session_id"] != session {
-				t.Fatalf("asks = %+v, want one", asks)
-			}
-			var listed []string
-			for _, c := range asks[0].body["calls"].([]any) {
-				listed = append(listed, c.(map[string]any)["tool"].(string))
-			}
-			if !slices.Equal(listed, tc.asked) {
-				t.Errorf("listed = %v, want %v", listed, tc.asked)
+			if !reflect.DeepEqual(asks, tc.asks) {
+				t.Errorf("asks = %+v, want %+v", asks, tc.asks)
 			}
 		})
 	}

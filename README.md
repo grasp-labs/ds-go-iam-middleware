@@ -140,7 +140,7 @@ A consent skips the question only when the rule lets it: the ask must stop apply
 
 An ask without that condition is asked every time, and costs no consent lookup. A consent that was found is reused for as long as ds-config's `Cache-Control` allows; one that was not is looked up again on the next call.
 
-`AdmitAll` decides several calls together and records one ask for all that wait. `Decide` answers allow, ask or deny without asking ds-config.
+`AdmitAll` decides several calls together and records one ask for the calls that wait and address the same thing, so every ask has people who may answer it. `Decide` answers allow, ask or deny without asking ds-config.
 
 ## List endpoints
 
