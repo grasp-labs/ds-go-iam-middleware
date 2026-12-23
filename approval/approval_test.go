@@ -105,6 +105,7 @@ type dsConfig struct {
 	requests []request
 	consents map[string]bool // tool in session ("" is always) → a consent covers it
 	status   map[string]int  // path suffix → the status it is answered with
+	approved bool            // an ask is answered with approvalID, which a person has approved
 }
 
 type request struct {
@@ -139,6 +140,8 @@ func newConfig(t *testing.T) (*dsConfig, *approval.Gate) {
 			}
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = w.Write([]byte(`{"data":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/governance-approval/") && cfg.approved:
+			_, _ = w.Write([]byte(`{"id":"` + approvalID + `","status":"approved"}`))
 		case strings.HasSuffix(r.URL.Path, "/governance-approval/"):
 			asks := 0
 			for _, sent := range cfg.requests {
@@ -147,7 +150,7 @@ func newConfig(t *testing.T) (*dsConfig, *approval.Gate) {
 				}
 			}
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"` + nthApproval(asks) + `"}`))
+			_, _ = w.Write([]byte(`{"id":"` + nthApproval(asks) + `","status":"pending"}`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
@@ -439,6 +442,37 @@ func TestACallRepeatedUnderAnApprovalTakesItsUse(t *testing.T) {
 	left := map[string]any{"tool": "send", "parameters_hash": call.ParametersHash, "result_ref": "/channels/messages/m1"}
 	if !reflect.DeepEqual(settled[0].body, failed) || !reflect.DeepEqual(settled[1].body, used) || !reflect.DeepEqual(settled[2].body, left) {
 		t.Errorf("settled = %v, then %v, then %v", settled[0].body, settled[1].body, settled[2].body)
+	}
+}
+
+func TestAnApprovedCallRepeatedWithoutItsReferenceTakesItsUse(t *testing.T) {
+	q, call := send(t)
+	cfg, gate := newConfig(t)
+	as(t, askSend, func(ctx context.Context) {
+		var required *approval.Required
+		if _, err := gate.Admit(ctx, q, call, "", ""); !errors.As(err, &required) {
+			t.Fatalf("Admit = %v, want an approval required", err)
+		}
+		if len(cfg.sent("/claim/")) != 0 {
+			t.Fatal("a pending approval was claimed")
+		}
+
+		cfg.approved = true
+		admission, err := gate.Admit(ctx, q, call, "", "")
+		if err != nil || admission.ApprovalRef() != approvalID {
+			t.Fatalf("Admit = %+v, %v, want it to run under %s", admission, err, approvalID)
+		}
+
+		// The same call made twice at once: the other one took the use.
+		cfg.status["/claim/"] = http.StatusConflict
+		var refused *approval.ConfigError
+		if _, err := gate.Admit(ctx, q, call, "", ""); !errors.As(err, &refused) || refused.Status != http.StatusConflict {
+			t.Errorf("Admit = %v, want ds-config's 409", err)
+		}
+	})
+	used := map[string]any{"tool": "send", "parameters_hash": call.ParametersHash}
+	if claims := cfg.sent("/" + approvalID + "/claim/"); len(claims) != 2 || !reflect.DeepEqual(claims[0].body, used) {
+		t.Errorf("claims = %+v, want two of %v", claims, used)
 	}
 }
 

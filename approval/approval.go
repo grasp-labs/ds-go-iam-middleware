@@ -108,7 +108,7 @@ var ErrNoApproval = errors.New("approval: the reference is not an approval id")
 // Required is the error of a call that waits for a person. Nothing ran.
 type Required struct {
 	// ID is the approval ds-config recorded. Once it is given, the caller
-	// repeats the call with ID as the reference.
+	// repeats the call, with ID as the reference or in the same conversation.
 	ID string
 
 	// Consentable reports that the rule lets a consent skip the question, so
@@ -172,7 +172,9 @@ func (a Admission) Settle(ctx context.Context, e Ending) error {
 // session is the conversation the call is made in and ref the approval it is
 // repeated under, both as the caller sent them, and either may be empty. A
 // session that is not a UUID is no conversation. ref is read only when the
-// rules ask: it takes the one use the approval holds for this call.
+// rules ask: it takes the one use the approval holds for this call. Without
+// ref, the same call repeated in the same conversation takes the use of the
+// approval it was given.
 //
 // The error is ErrDenied when the rules refuse the call, *Required when a
 // person must answer first, ErrNoApproval or a *ConfigError when ref cannot be
@@ -188,26 +190,29 @@ func (g *Gate) Admit(ctx context.Context, q Question, c Call, session, ref strin
 		return Admission{}, nil
 	}
 
-	if ref != "" {
-		if uuid.Validate(ref) != nil {
-			return Admission{}, ErrNoApproval
-		}
-		if err := g.claim(ctx, ref, c); err != nil {
+	if ref == "" {
+		session = conversation(session)
+		consentable, covered, err := g.consent(ctx, q, c.Tool, session)
+		if err != nil || covered {
 			return Admission{}, err
 		}
-		return Admission{gate: g, ref: ref, call: c}, nil
+		id, approved, err := g.ask(ctx, []Call{c}, session, consentable)
+		if err != nil {
+			return Admission{}, err
+		}
+		if !approved {
+			return Admission{}, &Required{ID: id, Consentable: consentable}
+		}
+		ref = id
 	}
 
-	session = conversation(session)
-	consentable, covered, err := g.consent(ctx, q, c.Tool, session)
-	if err != nil || covered {
+	if uuid.Validate(ref) != nil {
+		return Admission{}, ErrNoApproval
+	}
+	if err := g.claim(ctx, ref, c); err != nil {
 		return Admission{}, err
 	}
-	id, err := g.ask(ctx, []Call{c}, session, consentable)
-	if err != nil {
-		return Admission{}, err
-	}
-	return Admission{}, &Required{ID: id, Consentable: consentable}
+	return Admission{gate: g, ref: ref, call: c}, nil
 }
 
 // Item is one of several calls asked about together.
@@ -273,7 +278,7 @@ func (g *Gate) AdmitAll(ctx context.Context, items []Item, session string) (outc
 		return outcomes, nil, nil
 	}
 	for _, a := range asks {
-		if a.required.ID, err = g.ask(ctx, a.calls, session, a.required.Consentable); err != nil {
+		if a.required.ID, _, err = g.ask(ctx, a.calls, session, a.required.Consentable); err != nil {
 			return nil, nil, err
 		}
 	}

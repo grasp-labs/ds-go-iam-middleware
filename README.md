@@ -129,6 +129,7 @@ _ = admission.Settle(ctx, approval.Ending{ResultRef: ref, ErrorClass: class(fail
 | deny | `ErrDenied`. |
 | ask, with `ref` | takes the one use approval `ref` holds for this tool and these arguments. ds-config refuses any other. `Settle` reports how the call ended. |
 | ask, covered by a consent | admits the call. |
+| ask, repeated in the same conversation once approved | takes the approval's one use, as with `ref`. |
 | ask | records the ask and returns `*Required`. |
 
 A consent skips the question only when the rule lets it: the ask must stop applying once `ConsentKey` reads `given`.

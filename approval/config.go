@@ -50,8 +50,9 @@ func (g *Gate) covered(ctx context.Context, tool, session string) (bool, error) 
 }
 
 // ask records calls as ones the caller wants to make and returns the
-// approval's id.
-func (g *Gate) ask(ctx context.Context, calls []Call, session string, consentable bool) (string, error) {
+// approval's id. Asked again while an earlier ask stands, ds-config answers
+// with that one, and approved reports that a person has said yes to it.
+func (g *Gate) ask(ctx context.Context, calls []Call, session string, consentable bool) (id string, approved bool, err error) {
 	body := struct {
 		Calls       []Call  `json:"calls"`
 		SessionID   *string `json:"session_id,omitempty"`
@@ -60,16 +61,17 @@ func (g *Gate) ask(ctx context.Context, calls []Call, session string, consentabl
 	if session != "" {
 		body.SessionID = &session
 	}
-	var created struct {
-		ID string `json:"id"`
+	var asked struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
 	}
-	if _, err := g.do(ctx, http.MethodPost, "/llm/governance-approval/", body, &created); err != nil {
-		return "", err
+	if _, err := g.do(ctx, http.MethodPost, "/llm/governance-approval/", body, &asked); err != nil {
+		return "", false, err
 	}
-	if created.ID == "" {
-		return "", &ConfigError{Op: "POST /llm/governance-approval/", Message: "the ask was recorded without an id"}
+	if asked.ID == "" {
+		return "", false, &ConfigError{Op: "POST /llm/governance-approval/", Message: "the ask was recorded without an id"}
 	}
-	return created.ID, nil
+	return asked.ID, asked.Status == "approved", nil
 }
 
 // used names a listed call to ds-config.

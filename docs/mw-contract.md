@@ -51,8 +51,9 @@ resource and request.
 
 **Package `approval`** is that match, shared by every service that can wait for
 an answer. `Gate.Admit` decides a call and, on an ask, either takes the one use
-of the approval the caller names, finds a consent that covers the call, or
-records the ask in ds-config and returns `*Required`. It calls ds-config as the
+of the approval the caller names or was given for the same call in the same
+conversation, finds a consent that covers the call, or records the ask in
+ds-config and returns `*Required`. It calls ds-config as the
 caller, with the `Authorization` header the resolver captured
 (`iam.Authorization`). It keeps no approval state: ds-config does.
 
