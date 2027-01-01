@@ -78,13 +78,15 @@ func (g *Gate) ask(ctx context.Context, calls []Call, session string, consentabl
 type used struct {
 	Tool           string `json:"tool"`
 	ParametersHash string `json:"parameters_hash"`
+	OperationKey   string `json:"operation_key,omitempty"`
 }
 
 // claim takes the one use approval id holds for the call. ds-config refuses an
 // approval that is not the caller's, not approved, used, expired, or that does
-// not list this tool with these arguments.
+// not list this tool with these arguments. It admits a used one again under the
+// operation key it was used under, a bounded number of times.
 func (g *Gate) claim(ctx context.Context, id string, c Call) error {
-	_, err := g.do(ctx, http.MethodPost, "/llm/governance-approval/"+id+"/claim/", used{c.Tool, c.ParametersHash}, nil)
+	_, err := g.do(ctx, http.MethodPost, "/llm/governance-approval/"+id+"/claim/", used{c.Tool, c.ParametersHash, c.OperationKey}, nil)
 	return err
 }
 
@@ -103,7 +105,7 @@ func (g *Gate) settle(ctx context.Context, id string, c Call, e Ending) error {
 		ResultRef   string  `json:"result_ref,omitempty"`
 		ErrorClass  *string `json:"error_class,omitempty"`
 		ErrorDetail *string `json:"error_detail,omitempty"`
-	}{used: used{c.Tool, c.ParametersHash}, ResultRef: e.ResultRef}
+	}{used: used{c.Tool, c.ParametersHash, c.OperationKey}, ResultRef: e.ResultRef}
 	if e.ErrorClass != "" {
 		detail := cutText(e.ErrorDetail)
 		body.ErrorClass, body.ErrorDetail = &e.ErrorClass, &detail

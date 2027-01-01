@@ -23,6 +23,12 @@ type Call struct {
 	// ParametersHash identifies the arguments that are run: Hash. An approval
 	// given for one set cannot run another.
 	ParametersHash string `json:"parameters_hash"`
+
+	// OperationKey is the key the call is made under, for a call that acts once
+	// however often it is made under it. An approval's one use is then the
+	// key's: the same call may be made again under both, to resend one whose
+	// answer was lost. Leave it empty for any other call.
+	OperationKey string `json:"-"`
 }
 
 // address is what the call addresses: its tool and paths. ds-config decides

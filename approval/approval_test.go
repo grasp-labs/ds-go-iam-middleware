@@ -445,6 +445,27 @@ func TestACallRepeatedUnderAnApprovalTakesItsUse(t *testing.T) {
 	}
 }
 
+func TestACallsOperationKeyIsInItsClaimAndItsSettlement(t *testing.T) {
+	cfg, gate := newConfig(t)
+	q, call := send(t)
+	call.OperationKey = "toolu_1"
+	as(t, askSend, func(ctx context.Context) {
+		admission, err := gate.Admit(ctx, q, call, session, approvalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := admission.Settle(ctx, approval.Ending{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want := map[string]any{"tool": "send", "parameters_hash": call.ParametersHash, "operation_key": "toolu_1"}
+	for _, step := range []string{"claim", "settle"} {
+		if sent := cfg.sent("/" + approvalID + "/" + step + "/"); len(sent) != 1 || !reflect.DeepEqual(sent[0].body, want) {
+			t.Errorf("%s = %+v, want one of %v", step, sent, want)
+		}
+	}
+}
+
 func TestAnApprovedCallRepeatedWithoutItsReferenceTakesItsUse(t *testing.T) {
 	q, call := send(t)
 	cfg, gate := newConfig(t)
